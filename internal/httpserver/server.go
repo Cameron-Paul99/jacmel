@@ -16,8 +16,8 @@ func New(logger *slog.Logger) *gin.Engine {
 
 	r := gin.New()
 	r.HandleMethodNotAllowed = true
-	r.Use(gin.Recovery())
 	r.Use(requestLogger(logger))
+	r.Use(gin.Recovery())
 
 	r.GET("/healthz", healthz)
 	r.GET("/", root)
