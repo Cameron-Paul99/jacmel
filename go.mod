@@ -2,7 +2,10 @@ module github.com/Cameron-Paul99/jacmel
 
 go 1.27.5
 
-require github.com/gin-gonic/gin v1.13.0
+require (
+	github.com/gin-gonic/gin v1.13.0
+	github.com/golang-jwt/jwt/v5 v5.4.0
+)
 
 require (
 	github.com/bytedance/gopkg v0.1.3 // indirect

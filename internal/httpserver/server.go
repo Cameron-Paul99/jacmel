@@ -1,15 +1,19 @@
 package httpserver
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/Cameron-Paul99/jacmel/internal/auth"
 )
 
 // New returns the Gin engine for the jacmel backend.
-func New(logger *slog.Logger) *gin.Engine {
+func New(logger *slog.Logger, login *auth.Service) *gin.Engine {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -21,6 +25,7 @@ func New(logger *slog.Logger) *gin.Engine {
 
 	r.GET("/healthz", healthz)
 	r.GET("/", root)
+	registerAuthRoutes(r, login)
 
 	return r
 }
@@ -34,6 +39,91 @@ func root(c *gin.Context) {
 		"name":    "jacmel",
 		"service": "backend",
 	})
+}
+
+func registerAuthRoutes(r *gin.Engine, login *auth.Service) {
+	r.GET("/auth/providers", func(c *gin.Context) {
+		if login == nil {
+			c.JSON(http.StatusOK, gin.H{"google": false, "apple": false})
+			return
+		}
+		c.JSON(http.StatusOK, login.Providers())
+	})
+	r.GET("/auth/google/login", startLogin(login, "google"))
+	r.GET("/auth/google/callback", finishLogin(login, "google"))
+	r.GET("/auth/apple/login", startLogin(login, "apple"))
+	r.GET("/auth/apple/callback", finishLogin(login, "apple"))
+	r.POST("/auth/apple/callback", finishLogin(login, "apple"))
+}
+
+func startLogin(login *auth.Service, provider string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if login == nil {
+			writeAuthError(c, authNotConfigured(provider))
+			return
+		}
+		authURL, err := login.StartURL(provider)
+		if err != nil {
+			writeAuthError(c, err)
+			return
+		}
+		if wantsJSON(c) {
+			c.JSON(http.StatusOK, gin.H{"authorization_url": authURL})
+			return
+		}
+		c.Redirect(http.StatusFound, authURL)
+	}
+}
+
+func finishLogin(login *auth.Service, provider string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if login == nil {
+			writeAuthError(c, authNotConfigured(provider))
+			return
+		}
+		if errMsg := firstNonEmpty(c.Query("error"), c.PostForm("error")); errMsg != "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": errMsg})
+			return
+		}
+
+		identity, err := login.Complete(
+			c.Request.Context(),
+			provider,
+			firstNonEmpty(c.Query("code"), c.PostForm("code")),
+			firstNonEmpty(c.Query("state"), c.PostForm("state")),
+			c.PostForm("user"),
+		)
+		if err != nil {
+			writeAuthError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, identity)
+	}
+}
+
+func writeAuthError(c *gin.Context, err error) {
+	status := http.StatusBadRequest
+	if auth.IsNotConfigured(err) || strings.HasSuffix(err.Error(), "login is not configured") {
+		status = http.StatusServiceUnavailable
+	}
+	c.JSON(status, gin.H{"error": err.Error()})
+}
+
+func wantsJSON(c *gin.Context) bool {
+	return c.Query("format") == "json" || strings.Contains(c.GetHeader("Accept"), "application/json")
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func authNotConfigured(provider string) error {
+	return errors.New(provider + " login is not configured")
 }
 
 func requestLogger(logger *slog.Logger) gin.HandlerFunc {
