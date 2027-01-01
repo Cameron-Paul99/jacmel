@@ -4,13 +4,43 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 )
 
 const defaultPort = 8080
 
 // Config holds process settings loaded from the environment.
 type Config struct {
-	Port int
+	Port            int
+	AuthStateSecret string
+	Google          GoogleAuth
+	Apple           AppleAuth
+}
+
+// GoogleAuth is the Google OAuth client configuration.
+type GoogleAuth struct {
+	ClientID     string
+	ClientSecret string
+	RedirectURL  string
+}
+
+// AppleAuth is the Sign in with Apple client configuration.
+type AppleAuth struct {
+	ClientID    string
+	TeamID      string
+	KeyID       string
+	PrivateKey  string
+	RedirectURL string
+}
+
+// Configured reports whether Google login can run.
+func (g GoogleAuth) Configured() bool {
+	return g.ClientID != "" && g.ClientSecret != "" && g.RedirectURL != ""
+}
+
+// Configured reports whether Apple login can run.
+func (a AppleAuth) Configured() bool {
+	return a.ClientID != "" && a.TeamID != "" && a.KeyID != "" && a.PrivateKey != "" && a.RedirectURL != ""
 }
 
 // Load reads configuration from the environment.
@@ -23,10 +53,46 @@ func Load() (Config, error) {
 		}
 		port = parsed
 	}
-	return Config{Port: port}, nil
+
+	privateKey, err := loadApplePrivateKey()
+	if err != nil {
+		return Config{}, err
+	}
+
+	return Config{
+		Port:            port,
+		AuthStateSecret: os.Getenv("AUTH_STATE_SECRET"),
+		Google: GoogleAuth{
+			ClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
+			ClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
+			RedirectURL:  os.Getenv("GOOGLE_REDIRECT_URL"),
+		},
+		Apple: AppleAuth{
+			ClientID:    os.Getenv("APPLE_CLIENT_ID"),
+			TeamID:      os.Getenv("APPLE_TEAM_ID"),
+			KeyID:       os.Getenv("APPLE_KEY_ID"),
+			PrivateKey:  privateKey,
+			RedirectURL: os.Getenv("APPLE_REDIRECT_URL"),
+		},
+	}, nil
 }
 
 // Addr is the listen address for the HTTP server.
 func (c Config) Addr() string {
 	return fmt.Sprintf(":%d", c.Port)
+}
+
+func loadApplePrivateKey() (string, error) {
+	if raw := strings.TrimSpace(os.Getenv("APPLE_PRIVATE_KEY")); raw != "" {
+		return strings.ReplaceAll(raw, `\n`, "\n"), nil
+	}
+	path := strings.TrimSpace(os.Getenv("APPLE_PRIVATE_KEY_PATH"))
+	if path == "" {
+		return "", nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read APPLE_PRIVATE_KEY_PATH: %w", err)
+	}
+	return string(data), nil
 }

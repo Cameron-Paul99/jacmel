@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Cameron-Paul99/jacmel/internal/auth"
 	"github.com/Cameron-Paul99/jacmel/internal/config"
 	"github.com/Cameron-Paul99/jacmel/internal/httpserver"
 )
@@ -30,11 +31,19 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
+	login, err := auth.NewService(cfg, nil)
+	if err != nil {
+		return err
+	}
+	if cfg.AuthStateSecret == "" {
+		logger.Warn("AUTH_STATE_SECRET is unset; using an ephemeral secret for this process")
+	}
+
 	gin.SetMode(gin.ReleaseMode)
 
 	server := &http.Server{
 		Addr:              cfg.Addr(),
-		Handler:           httpserver.New(logger),
+		Handler:           httpserver.New(logger, login),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

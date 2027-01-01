@@ -38,3 +38,29 @@ func TestLoadInvalidPort(t *testing.T) {
 		t.Fatal("expected error for invalid PORT")
 	}
 }
+
+func TestLoadGoogleAndAppleAuth(t *testing.T) {
+	t.Setenv("PORT", "")
+	t.Setenv("GOOGLE_CLIENT_ID", "google-client")
+	t.Setenv("GOOGLE_CLIENT_SECRET", "google-secret")
+	t.Setenv("GOOGLE_REDIRECT_URL", "http://localhost:8080/auth/google/callback")
+	t.Setenv("APPLE_CLIENT_ID", "apple-client")
+	t.Setenv("APPLE_TEAM_ID", "TEAM")
+	t.Setenv("APPLE_KEY_ID", "KEY")
+	t.Setenv("APPLE_PRIVATE_KEY", "line1\\nline2")
+	t.Setenv("APPLE_REDIRECT_URL", "http://localhost:8080/auth/apple/callback")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.Google.Configured() {
+		t.Fatal("expected Google to be configured")
+	}
+	if !cfg.Apple.Configured() {
+		t.Fatal("expected Apple to be configured")
+	}
+	if cfg.Apple.PrivateKey != "line1\nline2" {
+		t.Fatalf("Apple private key = %q", cfg.Apple.PrivateKey)
+	}
+}

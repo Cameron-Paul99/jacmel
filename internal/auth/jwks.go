@@ -1,0 +1,193 @@
+package auth
+
+import (
+	"context"
+	"crypto/rsa"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+)
+
+type jwksVerifier struct {
+	client  *http.Client
+	jwksURL string
+	issuers []string
+	now     func() time.Time
+
+	mu      sync.Mutex
+	keys    map[string]*rsa.PublicKey
+	fetched time.Time
+}
+
+type jwksDocument struct {
+	Keys []jwkKey `json:"keys"`
+}
+
+type jwkKey struct {
+	Kty string `json:"kty"`
+	Kid string `json:"kid"`
+	N   string `json:"n"`
+	E   string `json:"e"`
+	Alg string `json:"alg"`
+	Use string `json:"use"`
+}
+
+func newJWKSVerifier(client *http.Client, jwksURL string, issuers ...string) *jwksVerifier {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	return &jwksVerifier{
+		client:  client,
+		jwksURL: jwksURL,
+		issuers: issuers,
+		now:     time.Now,
+		keys:    map[string]*rsa.PublicKey{},
+	}
+}
+
+func (v *jwksVerifier) verify(ctx context.Context, rawToken, audience, nonce string) (jwt.MapClaims, error) {
+	parser := jwt.NewParser(jwt.WithValidMethods([]string{jwt.SigningMethodRS256.Alg()}))
+	token, err := parser.Parse(rawToken, func(token *jwt.Token) (any, error) {
+		kid, _ := token.Header["kid"].(string)
+		if kid == "" {
+			return nil, fmt.Errorf("missing token kid")
+		}
+		return v.key(ctx, kid)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("verify id token: %w", err)
+	}
+	claims, ok := token.Claims.(jwt.MapClaims)
+	if !ok || !token.Valid {
+		return nil, fmt.Errorf("invalid id token")
+	}
+	if iss, _ := claims["iss"].(string); !issuerAllowed(v.issuers, iss) {
+		return nil, fmt.Errorf("invalid token issuer")
+	}
+	if !audienceMatches(claims["aud"], audience) {
+		return nil, fmt.Errorf("invalid token audience")
+	}
+	if nonce != "" {
+		got, _ := claims["nonce"].(string)
+		if got != nonce {
+			return nil, fmt.Errorf("invalid token nonce")
+		}
+	}
+	return claims, nil
+}
+
+func (v *jwksVerifier) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+
+	if key, ok := v.keys[kid]; ok && v.now().Sub(v.fetched) < time.Hour {
+		return key, nil
+	}
+	if err := v.refreshLocked(ctx); err != nil {
+		return nil, err
+	}
+	key, ok := v.keys[kid]
+	if !ok {
+		return nil, fmt.Errorf("unknown signing key")
+	}
+	return key, nil
+}
+
+func (v *jwksVerifier) refreshLocked(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.jwksURL, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := v.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("fetch jwks: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("fetch jwks: status %d", resp.StatusCode)
+	}
+
+	var doc jwksDocument
+	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+		return fmt.Errorf("decode jwks: %w", err)
+	}
+
+	keys := make(map[string]*rsa.PublicKey, len(doc.Keys))
+	for _, item := range doc.Keys {
+		if item.Kty != "RSA" || item.Kid == "" {
+			continue
+		}
+		key, err := rsaPublicKey(item.N, item.E)
+		if err != nil {
+			return err
+		}
+		keys[item.Kid] = key
+	}
+	v.keys = keys
+	v.fetched = v.now()
+	return nil
+}
+
+func rsaPublicKey(nB64, eB64 string) (*rsa.PublicKey, error) {
+	nBytes, err := base64.RawURLEncoding.DecodeString(nB64)
+	if err != nil {
+		return nil, fmt.Errorf("decode jwk n: %w", err)
+	}
+	eBytes, err := base64.RawURLEncoding.DecodeString(eB64)
+	if err != nil {
+		return nil, fmt.Errorf("decode jwk e: %w", err)
+	}
+	e := 0
+	for _, b := range eBytes {
+		e = e<<8 + int(b)
+	}
+	if e == 0 {
+		return nil, fmt.Errorf("invalid jwk exponent")
+	}
+	return &rsa.PublicKey{N: new(big.Int).SetBytes(nBytes), E: e}, nil
+}
+
+func issuerAllowed(issuers []string, got string) bool {
+	for _, issuer := range issuers {
+		if issuer == got {
+			return true
+		}
+	}
+	return false
+}
+
+func audienceMatches(raw any, want string) bool {
+	switch aud := raw.(type) {
+	case string:
+		return aud == want
+	case []any:
+		for _, item := range aud {
+			if s, ok := item.(string); ok && s == want {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func claimString(claims jwt.MapClaims, key string) string {
+	value, _ := claims[key].(string)
+	return value
+}
+
+func claimBool(claims jwt.MapClaims, key string) bool {
+	switch value := claims[key].(type) {
+	case bool:
+		return value
+	case string:
+		return value == "true"
+	default:
+		return false
+	}
+}
