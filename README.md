@@ -28,8 +28,11 @@ Set `MONGO_URI` to the MongoDB connection string. For a local MongoDB Community 
 | GET | `/auth/google/callback` | Finish Google login and return the verified identity |
 | GET | `/auth/apple/login` | Start Apple login |
 | GET, POST | `/auth/apple/callback` | Finish Apple login and return the verified identity |
+| POST | `/users` | Create a user from email, username, password, and birth date |
 
-Google and Apple login call the provider authorization, token, JWKS, and Google userinfo APIs. Successful callbacks return the provider identity only. Account creation is not part of this flow.
+Google and Apple login call the provider authorization, token, JWKS, and Google userinfo APIs. Successful callbacks return the provider identity only.
+
+`POST /users` accepts JSON with `email`, `username`, `password`, and `birth_date` (`YYYY-MM-DD`). The password is stored as a hash. Email and username must be unique.
 
 Browser clients such as the Flutter web login page can call these endpoints from a local origin. jacmel allows `http` and `https` origins on `localhost`, `127.0.0.1`, and `::1`, and answers CORS preflight requests. Set `CORS_ALLOWED_ORIGINS` to a comma-separated list for any other web origin.
 

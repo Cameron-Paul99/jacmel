@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Cameron-Paul99/jacmel/internal/auth"
+	"github.com/Cameron-Paul99/jacmel/internal/user"
 )
 
 // Pinger checks a dependency used by the health endpoint.
@@ -20,7 +21,7 @@ type Pinger interface {
 
 // New returns the Gin engine for the jacmel backend.
 // corsOrigins are extra browser origins allowed in addition to local loopback origins.
-func New(logger *slog.Logger, login *auth.Service, corsOrigins []string, db Pinger) *gin.Engine {
+func New(logger *slog.Logger, login *auth.Service, corsOrigins []string, db Pinger, users user.Creator) *gin.Engine {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -34,6 +35,7 @@ func New(logger *slog.Logger, login *auth.Service, corsOrigins []string, db Ping
 	r.GET("/healthz", healthz(db))
 	r.GET("/", root)
 	registerAuthRoutes(r, login)
+	registerUserRoutes(r, users)
 
 	return r
 }

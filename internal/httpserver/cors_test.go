@@ -12,7 +12,7 @@ func TestProvidersAllowsFlutterWebOrigin(t *testing.T) {
 	req.Header.Set("Accept", "application/json")
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil, nil).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -27,7 +27,7 @@ func TestProvidersAllowsLoopbackOrigin(t *testing.T) {
 	req.Header.Set("Origin", "http://127.0.0.1:7357")
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil, nil).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, nil).ServeHTTP(rec, req)
 
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "http://127.0.0.1:7357" {
 		t.Fatalf("Access-Control-Allow-Origin = %q", got)
@@ -41,7 +41,7 @@ func TestProvidersPreflight(t *testing.T) {
 	req.Header.Set("Access-Control-Request-Headers", "accept")
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil, nil).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNoContent)
@@ -63,7 +63,7 @@ func TestLoginPreflight(t *testing.T) {
 	req.Header.Set("Access-Control-Request-Method", "GET")
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil, nil).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNoContent)
@@ -75,7 +75,7 @@ func TestDisallowedOriginOmitsCORSHeader(t *testing.T) {
 	req.Header.Set("Origin", "https://evil.example")
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil, nil).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -90,7 +90,7 @@ func TestConfiguredOriginIsAllowed(t *testing.T) {
 	req.Header.Set("Origin", "https://app.example.com")
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, []string{"https://app.example.com"}, nil).ServeHTTP(rec, req)
+	New(nil, nil, []string{"https://app.example.com"}, nil, nil).ServeHTTP(rec, req)
 
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "https://app.example.com" {
 		t.Fatalf("Access-Control-Allow-Origin = %q", got)
@@ -103,7 +103,7 @@ func TestDisallowedPreflightIsRejected(t *testing.T) {
 	req.Header.Set("Access-Control-Request-Method", "GET")
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil, nil).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusForbidden)
