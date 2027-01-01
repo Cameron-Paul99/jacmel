@@ -13,13 +13,15 @@ import (
 )
 
 // New returns the Gin engine for the jacmel backend.
-func New(logger *slog.Logger, login *auth.Service) *gin.Engine {
+// corsOrigins are extra browser origins allowed in addition to local loopback origins.
+func New(logger *slog.Logger, login *auth.Service, corsOrigins []string) *gin.Engine {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
 	r := gin.New()
 	r.HandleMethodNotAllowed = true
+	r.Use(corsMiddleware(corsOrigins))
 	r.Use(requestLogger(logger))
 	r.Use(gin.Recovery())
 

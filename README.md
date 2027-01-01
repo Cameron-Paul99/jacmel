@@ -29,4 +29,6 @@ The server listens on port `8080` by default. Override with `PORT`.
 
 Google and Apple login call the provider authorization, token, JWKS, and Google userinfo APIs. Successful callbacks return the provider identity only. Account creation is not part of this flow.
 
+Browser clients such as the Flutter web login page can call these endpoints from a local origin. jacmel allows `http` and `https` origins on `localhost`, `127.0.0.1`, and `::1`, and answers CORS preflight requests. Set `CORS_ALLOWED_ORIGINS` to a comma-separated list for any other web origin.
+
 Set the variables in `.env.example` before using login. `GET /auth/google/login?format=json` returns the authorization URL instead of redirecting.
