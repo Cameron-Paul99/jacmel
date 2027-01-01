@@ -81,6 +81,9 @@ type listedIndex struct {
 
 func (s *Store) listIndexes(ctx context.Context) (map[string]listedIndex, error) {
 	cursor, err := s.users.Indexes().List(ctx)
+	if namespaceMissing(err) {
+		return map[string]listedIndex{}, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("list user indexes: %w", err)
 	}
@@ -88,6 +91,9 @@ func (s *Store) listIndexes(ctx context.Context) (map[string]listedIndex, error)
 
 	var docs []bson.M
 	if err := cursor.All(ctx, &docs); err != nil {
+		if namespaceMissing(err) {
+			return map[string]listedIndex{}, nil
+		}
 		return nil, fmt.Errorf("read user indexes: %w", err)
 	}
 
@@ -132,6 +138,11 @@ func boolValue(value any) bool {
 func indexNotFound(err error) bool {
 	var command mongo.CommandError
 	return errors.As(err, &command) && command.HasErrorCode(27)
+}
+
+func namespaceMissing(err error) bool {
+	var command mongo.CommandError
+	return errors.As(err, &command) && command.HasErrorCode(26)
 }
 
 // Create inserts a user and returns the stored record.

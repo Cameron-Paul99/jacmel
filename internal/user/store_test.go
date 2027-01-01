@@ -30,6 +30,22 @@ func TestEnsureIndexesOnFreshDatabase(t *testing.T) {
 	if err := store.EnsureIndexes(ctx); err != nil {
 		t.Fatalf("EnsureIndexes on a fresh database: %v", err)
 	}
+
+	account, err := New(Signup{
+		Email:     "fresh@example.com",
+		Username:  "fresh_user",
+		Password:  "correct-horse",
+		BirthDate: "1815-12-10",
+	}, time.Now())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if _, err := store.Create(ctx, account); err != nil {
+		t.Fatalf("Create after fresh indexes: %v", err)
+	}
+	if _, err := store.Create(ctx, account); !errors.Is(err, ErrDuplicate) {
+		t.Fatalf("duplicate Create error = %v, want duplicate", err)
+	}
 }
 
 func TestMongoStoreCreatesUser(t *testing.T) {
