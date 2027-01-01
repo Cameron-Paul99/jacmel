@@ -23,7 +23,7 @@ func TestHealthz(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil, nil).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -45,7 +45,7 @@ func TestHealthzReportsMongoDown(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil, stubPinger{err: errors.New("no mongo")}).ServeHTTP(rec, req)
+	New(nil, nil, nil, stubPinger{err: errors.New("no mongo")}, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
@@ -56,7 +56,7 @@ func TestHealthzReportsMongoUp(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil, stubPinger{}).ServeHTTP(rec, req)
+	New(nil, nil, nil, stubPinger{}, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -82,7 +82,7 @@ func TestRoot(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil, nil).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -106,7 +106,7 @@ func TestUnknownPath(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/missing", nil)
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil, nil).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
@@ -117,7 +117,7 @@ func TestAuthLoginUnavailableWithoutConfig(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/auth/google/login?format=json", nil)
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil, nil).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
@@ -127,7 +127,7 @@ func TestAuthLoginUnavailableWithoutConfig(t *testing.T) {
 func TestPanicRequestIsLogged(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))
-	r := New(logger, nil, nil, nil)
+	r := New(logger, nil, nil, nil, nil)
 	r.GET("/panic", func(c *gin.Context) {
 		panic("boom")
 	})
