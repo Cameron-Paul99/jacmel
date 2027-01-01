@@ -20,9 +20,10 @@ type jwksVerifier struct {
 	issuers []string
 	now     func() time.Time
 
-	mu      sync.Mutex
-	keys    map[string]*rsa.PublicKey
-	fetched time.Time
+	mu        sync.Mutex
+	refreshMu sync.Mutex
+	keys      map[string]*rsa.PublicKey
+	fetched   time.Time
 }
 
 type jwksDocument struct {
@@ -81,27 +82,51 @@ func (v *jwksVerifier) verify(ctx context.Context, rawToken, audience, nonce str
 }
 
 func (v *jwksVerifier) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
-	v.mu.Lock()
-	if key, ok := v.keys[kid]; ok && v.now().Sub(v.fetched) < time.Hour {
-		v.mu.Unlock()
+	if key, ok := v.cachedKey(kid); ok {
 		return key, nil
 	}
-	v.mu.Unlock()
+
+	v.refreshMu.Lock()
+	defer v.refreshMu.Unlock()
+
+	if key, ok := v.cachedKey(kid); ok {
+		return key, nil
+	}
 
 	keys, err := v.fetch(ctx)
 	if err != nil {
+		if key, ok := v.anyCachedKey(kid); ok {
+			return key, nil
+		}
 		return nil, err
 	}
 
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	v.keys = keys
 	v.fetched = v.now()
 	key, ok := v.keys[kid]
+	v.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("unknown signing key")
 	}
 	return key, nil
+}
+
+func (v *jwksVerifier) cachedKey(kid string) (*rsa.PublicKey, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	key, ok := v.keys[kid]
+	if !ok || v.now().Sub(v.fetched) >= time.Hour {
+		return nil, false
+	}
+	return key, true
+}
+
+func (v *jwksVerifier) anyCachedKey(kid string) (*rsa.PublicKey, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	key, ok := v.keys[kid]
+	return key, ok
 }
 
 func (v *jwksVerifier) fetch(ctx context.Context) (map[string]*rsa.PublicKey, error) {
