@@ -10,11 +10,11 @@ import (
 	"github.com/Cameron-Paul99/jacmel/internal/user"
 )
 
-func registerUserRoutes(r *gin.Engine, users user.Creator) {
+func registerUserRoutes(r *gin.Engine, users user.Accounts) {
 	r.POST("/users", createUser(users))
 }
 
-func createUser(users user.Creator) gin.HandlerFunc {
+func createUser(users user.Accounts) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if users == nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "user storage is unavailable"})

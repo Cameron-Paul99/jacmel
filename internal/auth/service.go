@@ -56,6 +56,13 @@ func NewService(cfg config.Config, httpClient *http.Client) (*Service, error) {
 	}, nil
 }
 
+// SetGoogleEndpoints points Google login at test servers.
+func (s *Service) SetGoogleEndpoints(tokenURL, userInfoURL, jwksURL string) {
+	s.google.tokenURL = tokenURL
+	s.google.userInfoURL = userInfoURL
+	s.google.verifier.jwksURL = jwksURL
+}
+
 // Providers reports which login providers are configured.
 func (s *Service) Providers() map[string]bool {
 	return map[string]bool{

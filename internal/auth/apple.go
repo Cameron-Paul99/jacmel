@@ -105,6 +105,7 @@ func (c *appleClient) exchange(ctx context.Context, code, nonce, userJSON string
 		Subject:       claimString(claims, "sub"),
 		Email:         claimString(claims, "email"),
 		EmailVerified: claimBool(claims, "email_verified"),
+		PrivateEmail:  claimBool(claims, "is_private_email"),
 	}
 	if identity.Subject == "" {
 		return Identity{}, fmt.Errorf("apple id token missing subject")
@@ -118,7 +119,9 @@ func (c *appleClient) exchange(ctx context.Context, code, nonce, userJSON string
 		if user.Email != "" && identity.Email == "" {
 			identity.Email = user.Email
 		}
-		name := strings.TrimSpace(user.Name.FirstName + " " + user.Name.LastName)
+		identity.GivenName = strings.TrimSpace(user.Name.FirstName)
+		identity.FamilyName = strings.TrimSpace(user.Name.LastName)
+		name := strings.TrimSpace(identity.GivenName + " " + identity.FamilyName)
 		if name != "" {
 			identity.Name = name
 		}

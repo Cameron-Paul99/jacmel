@@ -2,12 +2,15 @@ package user
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	"github.com/Cameron-Paul99/jacmel/internal/auth"
 )
 
 const collectionName = "users"
@@ -22,22 +25,101 @@ func NewStore(db *mongo.Database) *Store {
 	return &Store{users: db.Collection(collectionName)}
 }
 
-// EnsureIndexes creates unique indexes for email and username.
+type indexSpec struct {
+	name   string
+	key    string
+	unique bool
+	sparse bool
+}
+
+var userIndexes = []indexSpec{
+	{name: "users_email_unique", key: "email", unique: true, sparse: true},
+	{name: "users_username_unique", key: "username", unique: true, sparse: true},
+	{name: "users_google_subject_unique", key: "google_subject", unique: true, sparse: true},
+	{name: "users_apple_subject_unique", key: "apple_subject", unique: true, sparse: true},
+}
+
+// EnsureIndexes creates unique indexes for login identifiers.
+// Email and username are sparse so Google and Apple users can omit them.
 func (s *Store) EnsureIndexes(ctx context.Context) error {
-	_, err := s.users.Indexes().CreateMany(ctx, []mongo.IndexModel{
-		{
-			Keys:    bson.D{{Key: "email", Value: 1}},
-			Options: options.Index().SetUnique(true).SetName("users_email_unique"),
-		},
-		{
-			Keys:    bson.D{{Key: "username", Value: 1}},
-			Options: options.Index().SetUnique(true).SetName("users_username_unique"),
-		},
-	})
+	existing, err := s.listIndexes(ctx)
 	if err != nil {
-		return fmt.Errorf("create user indexes: %w", err)
+		return err
+	}
+	for _, spec := range userIndexes {
+		if current, ok := existing[spec.name]; ok {
+			if current.unique == spec.unique && current.sparse == spec.sparse && current.key == spec.key {
+				continue
+			}
+			if err := s.users.Indexes().DropOne(ctx, spec.name); err != nil {
+				return fmt.Errorf("drop user index %s: %w", spec.name, err)
+			}
+		}
+		_, err := s.users.Indexes().CreateOne(ctx, mongo.IndexModel{
+			Keys:    bson.D{{Key: spec.key, Value: 1}},
+			Options: options.Index().SetUnique(spec.unique).SetSparse(spec.sparse).SetName(spec.name),
+		})
+		if err != nil {
+			return fmt.Errorf("create user index %s: %w", spec.name, err)
+		}
 	}
 	return nil
+}
+
+type listedIndex struct {
+	key    string
+	unique bool
+	sparse bool
+}
+
+func (s *Store) listIndexes(ctx context.Context) (map[string]listedIndex, error) {
+	cursor, err := s.users.Indexes().List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list user indexes: %w", err)
+	}
+	defer cursor.Close(ctx)
+
+	var docs []bson.M
+	if err := cursor.All(ctx, &docs); err != nil {
+		return nil, fmt.Errorf("read user indexes: %w", err)
+	}
+
+	indexes := make(map[string]listedIndex, len(docs))
+	for _, doc := range docs {
+		name, _ := doc["name"].(string)
+		if name == "" || name == "_id_" {
+			continue
+		}
+		indexes[name] = listedIndex{
+			key:    indexKey(doc["key"]),
+			unique: boolValue(doc["unique"]),
+			sparse: boolValue(doc["sparse"]),
+		}
+	}
+	return indexes, nil
+}
+
+func indexKey(value any) string {
+	switch keys := value.(type) {
+	case bson.D:
+		if len(keys) == 1 {
+			return keys[0].Key
+		}
+	case bson.M:
+		for key := range keys {
+			return key
+		}
+	case map[string]any:
+		for key := range keys {
+			return key
+		}
+	}
+	return ""
+}
+
+func boolValue(value any) bool {
+	flag, _ := value.(bool)
+	return flag
 }
 
 // Create inserts a user and returns the stored record.
@@ -55,9 +137,129 @@ func (s *Store) Create(ctx context.Context, account User) (User, error) {
 	return account, nil
 }
 
+// UpsertIdentity creates or updates the user for a verified Google or Apple login.
+func (s *Store) UpsertIdentity(ctx context.Context, identity auth.Identity, now time.Time) (User, error) {
+	account, found, err := s.findBySubject(ctx, identity)
+	if err != nil {
+		return User{}, err
+	}
+	identity.Email = NormalizeEmail(identity.Email)
+	if !found && identity.Email != "" && identity.EmailVerified {
+		account, found, err = s.findByEmail(ctx, identity.Email)
+		if err != nil {
+			return User{}, err
+		}
+	}
+	if found {
+		account.ApplyIdentity(identity, now)
+		if err := s.replace(ctx, account); err != nil {
+			return User{}, err
+		}
+		return account, nil
+	}
+
+	account = User{}
+	account.ApplyIdentity(identity, now)
+	created, err := s.Create(ctx, account)
+	if errors.Is(err, ErrDuplicate) {
+		return s.reloadAfterDuplicate(ctx, identity, now)
+	}
+	return created, err
+}
+
+func (s *Store) reloadAfterDuplicate(ctx context.Context, identity auth.Identity, now time.Time) (User, error) {
+	account, found, err := s.findBySubject(ctx, identity)
+	if err != nil {
+		return User{}, err
+	}
+	if !found {
+		return User{}, ErrDuplicate
+	}
+	account.ApplyIdentity(identity, now)
+	if err := s.replace(ctx, account); err != nil {
+		return User{}, err
+	}
+	return account, nil
+}
+
+func (s *Store) findBySubject(ctx context.Context, identity auth.Identity) (User, bool, error) {
+	field, ok := subjectField(identity.Provider)
+	if !ok || identity.Subject == "" {
+		return User{}, false, fmt.Errorf("identity is missing provider or subject")
+	}
+	return s.findOne(ctx, bson.M{field: identity.Subject})
+}
+
+func (s *Store) findByEmail(ctx context.Context, email string) (User, bool, error) {
+	return s.findOne(ctx, bson.M{"email": email})
+}
+
+func (s *Store) findOne(ctx context.Context, filter bson.M) (User, bool, error) {
+	var raw bson.Raw
+	err := s.users.FindOne(ctx, filter).Decode(&raw)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return User{}, false, nil
+	}
+	if err != nil {
+		return User{}, false, fmt.Errorf("find user: %w", err)
+	}
+	account, err := decodeUser(raw)
+	if err != nil {
+		return User{}, false, err
+	}
+	return account, true, nil
+}
+
+func (s *Store) replace(ctx context.Context, account User) error {
+	id, err := bson.ObjectIDFromHex(account.ID)
+	if err != nil {
+		return fmt.Errorf("user id: %w", err)
+	}
+	_, err = s.users.ReplaceOne(ctx, bson.M{"_id": id}, account)
+	if mongo.IsDuplicateKeyError(err) {
+		return ErrDuplicate
+	}
+	if err != nil {
+		return fmt.Errorf("update user: %w", err)
+	}
+	return nil
+}
+
+func decodeUser(raw bson.Raw) (User, error) {
+	var account User
+	if err := bson.Unmarshal(raw, &account); err != nil {
+		return User{}, fmt.Errorf("decode user: %w", err)
+	}
+	var id struct {
+		ID bson.ObjectID `bson:"_id"`
+	}
+	if err := bson.Unmarshal(raw, &id); err != nil {
+		return User{}, fmt.Errorf("decode user id: %w", err)
+	}
+	account.ID = id.ID.Hex()
+	return account, nil
+}
+
+func subjectField(provider string) (string, bool) {
+	switch provider {
+	case "google":
+		return "google_subject", true
+	case "apple":
+		return "apple_subject", true
+	default:
+		return "", false
+	}
+}
+
 // Creator persists a new user.
 type Creator interface {
 	Create(ctx context.Context, account User) (User, error)
+}
+
+// Accounts stores password signups and Google or Apple logins.
+type Accounts interface {
+	Creator
+	UpsertIdentity(ctx context.Context, identity auth.Identity, now time.Time) (User, error)
 }
 
 // MemoryStore is an in-memory user store for tests.
@@ -68,7 +270,10 @@ type MemoryStore struct {
 // Create stores a user unless the email or username is already used.
 func (s *MemoryStore) Create(_ context.Context, account User) (User, error) {
 	for _, existing := range s.users {
-		if existing.Email == account.Email || existing.Username == account.Username {
+		if account.Email != "" && existing.Email == account.Email {
+			return User{}, ErrDuplicate
+		}
+		if account.Username != "" && existing.Username == account.Username {
 			return User{}, ErrDuplicate
 		}
 	}
@@ -78,4 +283,55 @@ func (s *MemoryStore) Create(_ context.Context, account User) (User, error) {
 	}
 	s.users = append(s.users, account)
 	return account, nil
+}
+
+// UpsertIdentity creates or updates the user for a verified Google or Apple login.
+func (s *MemoryStore) UpsertIdentity(ctx context.Context, identity auth.Identity, now time.Time) (User, error) {
+	identity.Email = NormalizeEmail(identity.Email)
+	index := s.indexBySubject(identity)
+	if index < 0 && identity.Email != "" && identity.EmailVerified {
+		index = s.indexByEmail(identity.Email)
+	}
+	if index >= 0 {
+		account := s.users[index]
+		account.ApplyIdentity(identity, now)
+		s.users[index] = account
+		return account, nil
+	}
+
+	account := User{}
+	account.ApplyIdentity(identity, now)
+	return s.Create(ctx, account)
+}
+
+func (s *MemoryStore) indexBySubject(identity auth.Identity) int {
+	for i, account := range s.users {
+		switch identity.Provider {
+		case "google":
+			if account.GoogleSubject == identity.Subject {
+				return i
+			}
+		case "apple":
+			if account.AppleSubject == identity.Subject {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func (s *MemoryStore) indexByEmail(email string) int {
+	for i, account := range s.users {
+		if account.Email == email {
+			return i
+		}
+	}
+	return -1
+}
+
+// Stored returns a copy of the in-memory users.
+func (s *MemoryStore) Stored() []User {
+	out := make([]User, len(s.users))
+	copy(out, s.users)
+	return out
 }

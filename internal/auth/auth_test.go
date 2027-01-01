@@ -90,6 +90,10 @@ func TestGoogleLoginExchange(t *testing.T) {
 			"email":          "person@example.com",
 			"email_verified": true,
 			"name":           "Person Example",
+			"given_name":     "Person",
+			"family_name":    "Example",
+			"picture":        "https://example.com/person.png",
+			"locale":         "en",
 		})
 	})
 	server := httptest.NewServer(mux)
@@ -125,19 +129,23 @@ func TestGoogleLoginExchange(t *testing.T) {
 	if identity.Subject != "google-user" || identity.Email != "person@example.com" || identity.Name != "Person Example" {
 		t.Fatalf("identity = %+v", identity)
 	}
+	if identity.GivenName != "Person" || identity.FamilyName != "Example" || identity.Picture != "https://example.com/person.png" || identity.Locale != "en" {
+		t.Fatalf("google profile = %+v", identity)
+	}
 }
 
 func TestAppleLoginExchange(t *testing.T) {
 	appleKey := mustECKeyPEM(t)
 	key := mustRSAKey(t)
 	idToken := mustIDToken(t, key, "apple-kid", jwt.MapClaims{
-		"iss":            "https://appleid.apple.com",
-		"aud":            "apple-client",
-		"sub":            "apple-user",
-		"email":          "apple@example.com",
-		"email_verified": "true",
-		"nonce":          "nonce-apple",
-		"exp":            time.Now().Add(time.Hour).Unix(),
+		"iss":              "https://appleid.apple.com",
+		"aud":              "apple-client",
+		"sub":              "apple-user",
+		"email":            "apple@example.com",
+		"email_verified":   "true",
+		"is_private_email": "true",
+		"nonce":            "nonce-apple",
+		"exp":              time.Now().Add(time.Hour).Unix(),
 	})
 
 	mux := http.NewServeMux()
@@ -187,6 +195,9 @@ func TestAppleLoginExchange(t *testing.T) {
 	}
 	if identity.Subject != "apple-user" || identity.Name != "Ada Lovelace" || !identity.EmailVerified {
 		t.Fatalf("identity = %+v", identity)
+	}
+	if identity.GivenName != "Ada" || identity.FamilyName != "Lovelace" || !identity.PrivateEmail {
+		t.Fatalf("apple profile = %+v", identity)
 	}
 }
 

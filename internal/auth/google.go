@@ -43,6 +43,10 @@ type googleUserInfo struct {
 	Email         string `json:"email"`
 	EmailVerified bool   `json:"email_verified"`
 	Name          string `json:"name"`
+	GivenName     string `json:"given_name"`
+	FamilyName    string `json:"family_name"`
+	Picture       string `json:"picture"`
+	Locale        string `json:"locale"`
 }
 
 func newGoogleClient(cfg config.GoogleAuth, httpClient *http.Client) *googleClient {
@@ -95,6 +99,10 @@ func (c *googleClient) exchange(ctx context.Context, code, nonce string) (Identi
 		Email:         claimString(claims, "email"),
 		EmailVerified: claimBool(claims, "email_verified"),
 		Name:          claimString(claims, "name"),
+		GivenName:     claimString(claims, "given_name"),
+		FamilyName:    claimString(claims, "family_name"),
+		Picture:       claimString(claims, "picture"),
+		Locale:        claimString(claims, "locale"),
 	}
 	if identity.Subject == "" {
 		return Identity{}, fmt.Errorf("google id token missing subject")
@@ -113,6 +121,18 @@ func (c *googleClient) exchange(ctx context.Context, code, nonce string) (Identi
 		}
 		if info.Name != "" {
 			identity.Name = info.Name
+		}
+		if info.GivenName != "" {
+			identity.GivenName = info.GivenName
+		}
+		if info.FamilyName != "" {
+			identity.FamilyName = info.FamilyName
+		}
+		if info.Picture != "" {
+			identity.Picture = info.Picture
+		}
+		if info.Locale != "" {
+			identity.Locale = info.Locale
 		}
 		identity.EmailVerified = identity.EmailVerified || info.EmailVerified
 	}

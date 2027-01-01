@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/Cameron-Paul99/jacmel/internal/auth"
 )
 
 func TestNewHashesPassword(t *testing.T) {
@@ -42,5 +44,32 @@ func TestNewRejectsInvalidSignup(t *testing.T) {
 		if _, err := New(input, now); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("New(%+v) error = %v, want invalid", input, err)
 		}
+	}
+}
+
+func TestApplyIdentityKeepsEarlierAppleName(t *testing.T) {
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	var account User
+	account.ApplyIdentity(auth.Identity{
+		Provider:      "apple",
+		Subject:       "apple-user",
+		Email:         "Ada@Example.com",
+		EmailVerified: true,
+		PrivateEmail:  true,
+		Name:          "Ada Lovelace",
+		GivenName:     "Ada",
+		FamilyName:    "Lovelace",
+	}, now)
+
+	account.ApplyIdentity(auth.Identity{
+		Provider: "apple",
+		Subject:  "apple-user",
+	}, now.Add(time.Hour))
+
+	if account.Email != "ada@example.com" || account.Name != "Ada Lovelace" || account.GivenName != "Ada" || !account.PrivateEmail {
+		t.Fatalf("user = %+v", account)
+	}
+	if account.AppleSubject != "apple-user" || account.Provider != "apple" || account.Subject != "apple-user" {
+		t.Fatalf("apple identity = %+v", account)
 	}
 }

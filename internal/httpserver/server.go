@@ -21,7 +21,7 @@ type Pinger interface {
 
 // New returns the Gin engine for the jacmel backend.
 // corsOrigins are extra browser origins allowed in addition to local loopback origins.
-func New(logger *slog.Logger, login *auth.Service, corsOrigins []string, db Pinger, users user.Creator) *gin.Engine {
+func New(logger *slog.Logger, login *auth.Service, corsOrigins []string, db Pinger, users user.Accounts) *gin.Engine {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -34,7 +34,7 @@ func New(logger *slog.Logger, login *auth.Service, corsOrigins []string, db Ping
 
 	r.GET("/healthz", healthz(db))
 	r.GET("/", root)
-	registerAuthRoutes(r, login)
+	registerAuthRoutes(r, login, users)
 	registerUserRoutes(r, users)
 
 	return r
@@ -63,7 +63,7 @@ func root(c *gin.Context) {
 	})
 }
 
-func registerAuthRoutes(r *gin.Engine, login *auth.Service) {
+func registerAuthRoutes(r *gin.Engine, login *auth.Service, users user.Accounts) {
 	r.GET("/auth/providers", func(c *gin.Context) {
 		if login == nil {
 			c.JSON(http.StatusOK, gin.H{"google": false, "apple": false})
@@ -72,10 +72,10 @@ func registerAuthRoutes(r *gin.Engine, login *auth.Service) {
 		c.JSON(http.StatusOK, login.Providers())
 	})
 	r.GET("/auth/google/login", startLogin(login, "google"))
-	r.GET("/auth/google/callback", finishLogin(login, "google"))
+	r.GET("/auth/google/callback", finishLogin(login, users, "google"))
 	r.GET("/auth/apple/login", startLogin(login, "apple"))
-	r.GET("/auth/apple/callback", finishLogin(login, "apple"))
-	r.POST("/auth/apple/callback", finishLogin(login, "apple"))
+	r.GET("/auth/apple/callback", finishLogin(login, users, "apple"))
+	r.POST("/auth/apple/callback", finishLogin(login, users, "apple"))
 }
 
 func startLogin(login *auth.Service, provider string) gin.HandlerFunc {
@@ -97,7 +97,7 @@ func startLogin(login *auth.Service, provider string) gin.HandlerFunc {
 	}
 }
 
-func finishLogin(login *auth.Service, provider string) gin.HandlerFunc {
+func finishLogin(login *auth.Service, users user.Accounts, provider string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if login == nil {
 			writeAuthError(c, authNotConfigured(provider))
@@ -119,7 +119,21 @@ func finishLogin(login *auth.Service, provider string) gin.HandlerFunc {
 			writeAuthError(c, err)
 			return
 		}
-		c.JSON(http.StatusOK, identity)
+		if users == nil {
+			c.JSON(http.StatusOK, identity)
+			return
+		}
+
+		account, err := users.UpsertIdentity(c.Request.Context(), identity, time.Now())
+		if errors.Is(err, user.ErrDuplicate) {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "could not save user"})
+			return
+		}
+		c.JSON(http.StatusOK, account)
 	}
 }
 

@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/Cameron-Paul99/jacmel/internal/auth"
 )
 
 var (
@@ -20,12 +22,24 @@ var (
 
 // User is the stored account record. More profile fields can be added later.
 type User struct {
-	ID           string    `bson:"-" json:"id"`
-	Email        string    `bson:"email" json:"email"`
-	Username     string    `bson:"username" json:"username"`
-	PasswordHash string    `bson:"password_hash" json:"-"`
-	BirthDate    string    `bson:"birth_date" json:"birth_date"`
-	CreatedAt    time.Time `bson:"created_at" json:"created_at"`
+	ID            string    `bson:"-" json:"id"`
+	Email         string    `bson:"email,omitempty" json:"email,omitempty"`
+	Username      string    `bson:"username,omitempty" json:"username,omitempty"`
+	PasswordHash  string    `bson:"password_hash,omitempty" json:"-"`
+	BirthDate     string    `bson:"birth_date,omitempty" json:"birth_date,omitempty"`
+	Name          string    `bson:"name,omitempty" json:"name,omitempty"`
+	GivenName     string    `bson:"given_name,omitempty" json:"given_name,omitempty"`
+	FamilyName    string    `bson:"family_name,omitempty" json:"family_name,omitempty"`
+	Picture       string    `bson:"picture,omitempty" json:"picture,omitempty"`
+	Locale        string    `bson:"locale,omitempty" json:"locale,omitempty"`
+	EmailVerified bool      `bson:"email_verified,omitempty" json:"email_verified,omitempty"`
+	PrivateEmail  bool      `bson:"private_email,omitempty" json:"private_email,omitempty"`
+	GoogleSubject string    `bson:"google_subject,omitempty" json:"-"`
+	AppleSubject  string    `bson:"apple_subject,omitempty" json:"-"`
+	Provider      string    `bson:"-" json:"provider,omitempty"`
+	Subject       string    `bson:"-" json:"subject,omitempty"`
+	CreatedAt     time.Time `bson:"created_at" json:"created_at"`
+	UpdatedAt     time.Time `bson:"updated_at" json:"updated_at"`
 }
 
 // Signup is the account information accepted when creating a user.
@@ -66,11 +80,59 @@ func New(input Signup, now time.Time) (User, error) {
 		return User{}, fmt.Errorf("hash password: %w", err)
 	}
 
+	created := now.UTC()
 	return User{
 		Email:        email,
 		Username:     username,
 		PasswordHash: string(hash),
 		BirthDate:    birthDate,
-		CreatedAt:    now.UTC(),
+		CreatedAt:    created,
+		UpdatedAt:    created,
 	}, nil
+}
+
+// NormalizeEmail lowercases and trims an email address.
+func NormalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+// ApplyIdentity copies Google or Apple profile details onto the user.
+// Empty values are ignored so a later Apple login does not erase a name saved earlier.
+func (u *User) ApplyIdentity(identity auth.Identity, now time.Time) {
+	if email := NormalizeEmail(identity.Email); email != "" {
+		u.Email = email
+	}
+	if identity.Name != "" {
+		u.Name = identity.Name
+	}
+	if identity.GivenName != "" {
+		u.GivenName = identity.GivenName
+	}
+	if identity.FamilyName != "" {
+		u.FamilyName = identity.FamilyName
+	}
+	if identity.Picture != "" {
+		u.Picture = identity.Picture
+	}
+	if identity.Locale != "" {
+		u.Locale = identity.Locale
+	}
+	if identity.EmailVerified {
+		u.EmailVerified = true
+	}
+	if identity.PrivateEmail {
+		u.PrivateEmail = true
+	}
+	switch identity.Provider {
+	case "google":
+		u.GoogleSubject = identity.Subject
+	case "apple":
+		u.AppleSubject = identity.Subject
+	}
+	u.Provider = identity.Provider
+	u.Subject = identity.Subject
+	u.UpdatedAt = now.UTC()
+	if u.CreatedAt.IsZero() {
+		u.CreatedAt = u.UpdatedAt
+	}
 }
