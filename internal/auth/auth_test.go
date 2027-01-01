@@ -190,6 +190,16 @@ func TestAppleLoginExchange(t *testing.T) {
 	}
 }
 
+func TestNewServiceUsesHTTPTimeout(t *testing.T) {
+	svc := testService(t, config.Config{AuthStateSecret: "test-secret"})
+	if svc.google.httpClient.Timeout != providerHTTPTimeout {
+		t.Fatalf("google timeout = %s, want %s", svc.google.httpClient.Timeout, providerHTTPTimeout)
+	}
+	if svc.apple.httpClient.Timeout != providerHTTPTimeout {
+		t.Fatalf("apple timeout = %s, want %s", svc.apple.httpClient.Timeout, providerHTTPTimeout)
+	}
+}
+
 func TestStartURLRequiresConfig(t *testing.T) {
 	svc := testService(t, config.Config{AuthStateSecret: "test-secret"})
 	if _, err := svc.StartURL("google"); !IsNotConfigured(err) {

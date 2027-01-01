@@ -43,9 +43,7 @@ type appleUserForm struct {
 }
 
 func newAppleClient(cfg config.AppleAuth, httpClient *http.Client) (*appleClient, error) {
-	if httpClient == nil {
-		httpClient = http.DefaultClient
-	}
+	httpClient = httpClientOrDefault(httpClient)
 	client := &appleClient{
 		cfg:        cfg,
 		httpClient: httpClient,

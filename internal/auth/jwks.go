@@ -39,9 +39,7 @@ type jwkKey struct {
 }
 
 func newJWKSVerifier(client *http.Client, jwksURL string, issuers ...string) *jwksVerifier {
-	if client == nil {
-		client = http.DefaultClient
-	}
+	client = httpClientOrDefault(client)
 	return &jwksVerifier{
 		client:  client,
 		jwksURL: jwksURL,
@@ -84,14 +82,21 @@ func (v *jwksVerifier) verify(ctx context.Context, rawToken, audience, nonce str
 
 func (v *jwksVerifier) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
-
 	if key, ok := v.keys[kid]; ok && v.now().Sub(v.fetched) < time.Hour {
+		v.mu.Unlock()
 		return key, nil
 	}
-	if err := v.refreshLocked(ctx); err != nil {
+	v.mu.Unlock()
+
+	keys, err := v.fetch(ctx)
+	if err != nil {
 		return nil, err
 	}
+
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.keys = keys
+	v.fetched = v.now()
 	key, ok := v.keys[kid]
 	if !ok {
 		return nil, fmt.Errorf("unknown signing key")
@@ -99,23 +104,23 @@ func (v *jwksVerifier) key(ctx context.Context, kid string) (*rsa.PublicKey, err
 	return key, nil
 }
 
-func (v *jwksVerifier) refreshLocked(ctx context.Context) error {
+func (v *jwksVerifier) fetch(ctx context.Context) (map[string]*rsa.PublicKey, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.jwksURL, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	resp, err := v.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("fetch jwks: %w", err)
+		return nil, fmt.Errorf("fetch jwks: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("fetch jwks: status %d", resp.StatusCode)
+		return nil, fmt.Errorf("fetch jwks: status %d", resp.StatusCode)
 	}
 
 	var doc jwksDocument
 	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
-		return fmt.Errorf("decode jwks: %w", err)
+		return nil, fmt.Errorf("decode jwks: %w", err)
 	}
 
 	keys := make(map[string]*rsa.PublicKey, len(doc.Keys))
@@ -125,13 +130,11 @@ func (v *jwksVerifier) refreshLocked(ctx context.Context) error {
 		}
 		key, err := rsaPublicKey(item.N, item.E)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		keys[item.Kid] = key
 	}
-	v.keys = keys
-	v.fetched = v.now()
-	return nil
+	return keys, nil
 }
 
 func rsaPublicKey(nB64, eB64 string) (*rsa.PublicKey, error) {

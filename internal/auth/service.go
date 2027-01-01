@@ -18,8 +18,23 @@ type Service struct {
 	now    func() time.Time
 }
 
+const providerHTTPTimeout = 10 * time.Second
+
+func defaultHTTPClient() *http.Client {
+	return &http.Client{Timeout: providerHTTPTimeout}
+}
+
+func httpClientOrDefault(client *http.Client) *http.Client {
+	if client == nil {
+		return defaultHTTPClient()
+	}
+	return client
+}
+
 // NewService builds the login service from config.
 func NewService(cfg config.Config, httpClient *http.Client) (*Service, error) {
+	httpClient = httpClientOrDefault(httpClient)
+
 	secret := []byte(cfg.AuthStateSecret)
 	if len(secret) == 0 {
 		secret = make([]byte, 32)

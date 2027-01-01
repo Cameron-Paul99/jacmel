@@ -46,9 +46,7 @@ type googleUserInfo struct {
 }
 
 func newGoogleClient(cfg config.GoogleAuth, httpClient *http.Client) *googleClient {
-	if httpClient == nil {
-		httpClient = http.DefaultClient
-	}
+	httpClient = httpClientOrDefault(httpClient)
 	return &googleClient{
 		cfg:         cfg,
 		httpClient:  httpClient,
