@@ -65,6 +65,18 @@ func TestLoadGoogleAndAppleAuth(t *testing.T) {
 	}
 }
 
+func TestLoadMongoURI(t *testing.T) {
+	t.Setenv("MONGO_URI", " mongodb://127.0.0.1:27017/jacmel ")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.MongoURI != "mongodb://127.0.0.1:27017/jacmel" {
+		t.Fatalf("MongoURI = %q", cfg.MongoURI)
+	}
+}
+
 func TestLoadCORSOrigins(t *testing.T) {
 	t.Setenv("CORS_ALLOWED_ORIGINS", " https://app.example.com, http://localhost:7357 ")
 

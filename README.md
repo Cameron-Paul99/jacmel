@@ -17,9 +17,11 @@ go run ./cmd/server
 
 The server listens on port `8080` by default. Override with `PORT`.
 
+Set `MONGO_URI` to the MongoDB connection string. For a local MongoDB Community server, use `mongodb://127.0.0.1:27017/jacmel`. jacmel connects and pings MongoDB at startup, and `GET /healthz` reports whether that connection is up.
+
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/healthz` | Liveness check |
+| GET | `/healthz` | Liveness check, including MongoDB |
 | GET | `/` | Service identifier |
 | GET | `/auth/providers` | Which login providers are configured |
 | GET | `/auth/google/login` | Start Google login |
