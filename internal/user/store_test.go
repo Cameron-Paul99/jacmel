@@ -135,4 +135,39 @@ func TestMongoStoreSavesProviderProfiles(t *testing.T) {
 	if second.ID == apple.ID {
 		t.Fatal("users without email were stored as the same account")
 	}
+
+	passwordUser, err := New(Signup{
+		Email:     "owner@example.com",
+		Username:  "owner_user",
+		Password:  "correct-horse",
+		BirthDate: "1815-12-10",
+	}, now)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	created, err := store.Create(ctx, passwordUser)
+	if err != nil {
+		t.Fatalf("Create password user: %v", err)
+	}
+	if _, err := store.UpsertIdentity(ctx, auth.Identity{
+		Provider:      "google",
+		Subject:       "google-owner",
+		Email:         "owner@example.com",
+		EmailVerified: true,
+	}, now); !errors.Is(err, ErrConflict) {
+		t.Fatalf("unverified account link error = %v, want conflict", err)
+	}
+	found, ok, err := store.FindByLogin(ctx, "owner@example.com")
+	if err != nil || !ok || found.ID != created.ID || found.GoogleSubject != "" {
+		t.Fatalf("password user after refused link = %+v, found = %v, err = %v", found, ok, err)
+	}
+
+	if _, err := store.UpsertIdentity(ctx, auth.Identity{
+		Provider:      "google",
+		Subject:       "google-other",
+		Email:         "person@example.com",
+		EmailVerified: true,
+	}, now); !errors.Is(err, ErrConflict) {
+		t.Fatalf("replaced google subject error = %v, want conflict", err)
+	}
 }

@@ -76,6 +76,7 @@ func registerAuthRoutes(r *gin.Engine, login *auth.Service, users user.Accounts)
 	r.GET("/auth/apple/login", startLogin(login, "apple"))
 	r.GET("/auth/apple/callback", finishLogin(login, users, "apple"))
 	r.POST("/auth/apple/callback", finishLogin(login, users, "apple"))
+	r.POST("/auth/login", signIn(users))
 }
 
 func startLogin(login *auth.Service, provider string) gin.HandlerFunc {
@@ -125,7 +126,7 @@ func finishLogin(login *auth.Service, users user.Accounts, provider string) gin.
 		}
 
 		account, err := users.UpsertIdentity(c.Request.Context(), identity, time.Now())
-		if errors.Is(err, user.ErrDuplicate) {
+		if errors.Is(err, user.ErrDuplicate) || errors.Is(err, user.ErrConflict) {
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 			return
 		}

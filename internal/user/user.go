@@ -17,6 +17,7 @@ import (
 var (
 	ErrInvalid      = errors.New("invalid user")
 	ErrDuplicate    = errors.New("email or username already exists")
+	ErrConflict     = errors.New("account cannot be linked")
 	usernamePattern = regexp.MustCompile(`^[A-Za-z0-9_]{3,30}$`)
 )
 
@@ -94,6 +95,14 @@ func New(input Signup, now time.Time) (User, error) {
 	}, nil
 }
 
+// CheckPassword reports whether password matches the stored hash.
+func (u User) CheckPassword(password string) bool {
+	if u.PasswordHash == "" || password == "" {
+		return false
+	}
+	return bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) == nil
+}
+
 // NormalizeEmail lowercases and trims an email address.
 func NormalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
@@ -101,9 +110,16 @@ func NormalizeEmail(email string) string {
 
 // ApplyIdentity copies Google or Apple profile details onto the user.
 // Empty values are ignored so a later Apple login does not erase a name saved earlier.
-func (u *User) ApplyIdentity(identity auth.Identity, now time.Time) {
-	if email := NormalizeEmail(identity.Email); email != "" {
-		u.Email = email
+// Only a verified provider email is stored, and an existing provider subject is not replaced.
+func (u *User) ApplyIdentity(identity auth.Identity, now time.Time) error {
+	if err := u.providerConflict(identity); err != nil {
+		return err
+	}
+	if identity.EmailVerified {
+		if email := NormalizeEmail(identity.Email); email != "" {
+			u.Email = email
+			u.EmailVerified = true
+		}
 	}
 	if identity.Name != "" {
 		u.Name = identity.Name
@@ -120,9 +136,6 @@ func (u *User) ApplyIdentity(identity auth.Identity, now time.Time) {
 	if identity.Locale != "" {
 		u.Locale = identity.Locale
 	}
-	if identity.EmailVerified {
-		u.EmailVerified = true
-	}
 	if identity.PrivateEmail {
 		u.PrivateEmail = true
 	}
@@ -138,4 +151,25 @@ func (u *User) ApplyIdentity(identity auth.Identity, now time.Time) {
 	if u.CreatedAt.IsZero() {
 		u.CreatedAt = u.UpdatedAt
 	}
+	return nil
+}
+
+func (u *User) providerConflict(identity auth.Identity) error {
+	switch identity.Provider {
+	case "google":
+		if u.GoogleSubject != "" && u.GoogleSubject != identity.Subject {
+			return ErrConflict
+		}
+	case "apple":
+		if u.AppleSubject != "" && u.AppleSubject != identity.Subject {
+			return ErrConflict
+		}
+	}
+	return nil
+}
+
+// CanLinkEmail reports whether a verified provider email may be attached to this account.
+// Password signups do not verify email, so they are not linked automatically.
+func (u User) CanLinkEmail(identity auth.Identity) bool {
+	return identity.EmailVerified && u.EmailVerified && u.Email != "" && u.Email == NormalizeEmail(identity.Email)
 }

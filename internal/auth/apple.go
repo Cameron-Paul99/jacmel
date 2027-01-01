@@ -116,9 +116,6 @@ func (c *appleClient) exchange(ctx context.Context, code, nonce, userJSON string
 		if err := json.Unmarshal([]byte(userJSON), &user); err != nil {
 			return Identity{}, fmt.Errorf("decode apple user: %w", err)
 		}
-		if user.Email != "" && identity.Email == "" {
-			identity.Email = user.Email
-		}
 		identity.GivenName = strings.TrimSpace(user.Name.FirstName)
 		identity.FamilyName = strings.TrimSpace(user.Name.LastName)
 		name := strings.TrimSpace(identity.GivenName + " " + identity.FamilyName)

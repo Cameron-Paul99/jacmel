@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -51,7 +52,7 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 			if current.unique == spec.unique && current.sparse == spec.sparse && current.key == spec.key {
 				continue
 			}
-			if err := s.users.Indexes().DropOne(ctx, spec.name); err != nil {
+			if err := s.users.Indexes().DropOne(ctx, spec.name); err != nil && !indexNotFound(err) {
 				return fmt.Errorf("drop user index %s: %w", spec.name, err)
 			}
 		}
@@ -60,6 +61,12 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 			Options: options.Index().SetUnique(spec.unique).SetSparse(spec.sparse).SetName(spec.name),
 		})
 		if err != nil {
+			current, listErr := s.listIndexes(ctx)
+			if listErr == nil {
+				if got, ok := current[spec.name]; ok && got.unique == spec.unique && got.sparse == spec.sparse && got.key == spec.key {
+					continue
+				}
+			}
 			return fmt.Errorf("create user index %s: %w", spec.name, err)
 		}
 	}
@@ -122,6 +129,11 @@ func boolValue(value any) bool {
 	return flag
 }
 
+func indexNotFound(err error) bool {
+	var command mongo.CommandError
+	return errors.As(err, &command) && command.HasErrorCode(27)
+}
+
 // Create inserts a user and returns the stored record.
 func (s *Store) Create(ctx context.Context, account User) (User, error) {
 	result, err := s.users.InsertOne(ctx, account)
@@ -144,27 +156,49 @@ func (s *Store) UpsertIdentity(ctx context.Context, identity auth.Identity, now 
 		return User{}, err
 	}
 	identity.Email = NormalizeEmail(identity.Email)
-	if !found && identity.Email != "" && identity.EmailVerified {
-		account, found, err = s.findByEmail(ctx, identity.Email)
+	if !found {
+		account, found, err = s.findLinkableEmail(ctx, identity)
 		if err != nil {
 			return User{}, err
 		}
 	}
 	if found {
-		account.ApplyIdentity(identity, now)
-		if err := s.replace(ctx, account); err != nil {
-			return User{}, err
-		}
-		return account, nil
+		return s.saveIdentity(ctx, account, identity, now)
 	}
 
 	account = User{}
-	account.ApplyIdentity(identity, now)
+	if err := account.ApplyIdentity(identity, now); err != nil {
+		return User{}, err
+	}
 	created, err := s.Create(ctx, account)
 	if errors.Is(err, ErrDuplicate) {
 		return s.reloadAfterDuplicate(ctx, identity, now)
 	}
 	return created, err
+}
+
+func (s *Store) findLinkableEmail(ctx context.Context, identity auth.Identity) (User, bool, error) {
+	if identity.Email == "" || !identity.EmailVerified {
+		return User{}, false, nil
+	}
+	account, found, err := s.findByEmail(ctx, identity.Email)
+	if err != nil || !found {
+		return User{}, false, err
+	}
+	if !account.CanLinkEmail(identity) {
+		return User{}, false, ErrConflict
+	}
+	return account, true, nil
+}
+
+func (s *Store) saveIdentity(ctx context.Context, account User, identity auth.Identity, now time.Time) (User, error) {
+	if err := account.ApplyIdentity(identity, now); err != nil {
+		return User{}, err
+	}
+	if err := s.replace(ctx, account); err != nil {
+		return User{}, err
+	}
+	return account, nil
 }
 
 func (s *Store) reloadAfterDuplicate(ctx context.Context, identity auth.Identity, now time.Time) (User, error) {
@@ -173,13 +207,27 @@ func (s *Store) reloadAfterDuplicate(ctx context.Context, identity auth.Identity
 		return User{}, err
 	}
 	if !found {
+		account, found, err = s.findLinkableEmail(ctx, identity)
+		if err != nil {
+			return User{}, err
+		}
+	}
+	if !found {
 		return User{}, ErrDuplicate
 	}
-	account.ApplyIdentity(identity, now)
-	if err := s.replace(ctx, account); err != nil {
-		return User{}, err
+	return s.saveIdentity(ctx, account, identity, now)
+}
+
+// FindByLogin returns the user for a username or email address.
+func (s *Store) FindByLogin(ctx context.Context, login string) (User, bool, error) {
+	login = strings.TrimSpace(login)
+	if login == "" {
+		return User{}, false, nil
 	}
-	return account, nil
+	if strings.Contains(login, "@") {
+		return s.findByEmail(ctx, NormalizeEmail(login))
+	}
+	return s.findOne(ctx, bson.M{"username": login})
 }
 
 func (s *Store) findBySubject(ctx context.Context, identity auth.Identity) (User, bool, error) {
@@ -256,10 +304,11 @@ type Creator interface {
 	Create(ctx context.Context, account User) (User, error)
 }
 
-// Accounts stores password signups and Google or Apple logins.
+// Accounts stores password signups, password sign-in, and Google or Apple logins.
 type Accounts interface {
 	Creator
 	UpsertIdentity(ctx context.Context, identity auth.Identity, now time.Time) (User, error)
+	FindByLogin(ctx context.Context, login string) (User, bool, error)
 }
 
 // MemoryStore is an in-memory user store for tests.
@@ -291,17 +340,44 @@ func (s *MemoryStore) UpsertIdentity(ctx context.Context, identity auth.Identity
 	index := s.indexBySubject(identity)
 	if index < 0 && identity.Email != "" && identity.EmailVerified {
 		index = s.indexByEmail(identity.Email)
+		if index >= 0 && !s.users[index].CanLinkEmail(identity) {
+			return User{}, ErrConflict
+		}
 	}
 	if index >= 0 {
 		account := s.users[index]
-		account.ApplyIdentity(identity, now)
+		if err := account.ApplyIdentity(identity, now); err != nil {
+			return User{}, err
+		}
 		s.users[index] = account
 		return account, nil
 	}
 
 	account := User{}
-	account.ApplyIdentity(identity, now)
+	if err := account.ApplyIdentity(identity, now); err != nil {
+		return User{}, err
+	}
 	return s.Create(ctx, account)
+}
+
+// FindByLogin returns the user for a username or email address.
+func (s *MemoryStore) FindByLogin(_ context.Context, login string) (User, bool, error) {
+	login = strings.TrimSpace(login)
+	if login == "" {
+		return User{}, false, nil
+	}
+	for _, account := range s.users {
+		if strings.Contains(login, "@") {
+			if account.Email == NormalizeEmail(login) {
+				return account, true, nil
+			}
+			continue
+		}
+		if account.Username == login {
+			return account, true, nil
+		}
+	}
+	return User{}, false, nil
 }
 
 func (s *MemoryStore) indexBySubject(identity auth.Identity) int {

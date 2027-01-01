@@ -62,7 +62,7 @@ func TestNewRejectsInvalidSignup(t *testing.T) {
 func TestApplyIdentityKeepsEarlierAppleName(t *testing.T) {
 	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
 	var account User
-	account.ApplyIdentity(auth.Identity{
+	if err := account.ApplyIdentity(auth.Identity{
 		Provider:      "apple",
 		Subject:       "apple-user",
 		Email:         "Ada@Example.com",
@@ -71,17 +71,39 @@ func TestApplyIdentityKeepsEarlierAppleName(t *testing.T) {
 		Name:          "Ada Lovelace",
 		GivenName:     "Ada",
 		FamilyName:    "Lovelace",
-	}, now)
+	}, now); err != nil {
+		t.Fatalf("ApplyIdentity: %v", err)
+	}
 
-	account.ApplyIdentity(auth.Identity{
+	if err := account.ApplyIdentity(auth.Identity{
 		Provider: "apple",
 		Subject:  "apple-user",
-	}, now.Add(time.Hour))
+	}, now.Add(time.Hour)); err != nil {
+		t.Fatalf("ApplyIdentity: %v", err)
+	}
 
 	if account.Email != "ada@example.com" || account.Name != "Ada Lovelace" || account.GivenName != "Ada" || !account.PrivateEmail {
 		t.Fatalf("user = %+v", account)
 	}
 	if account.AppleSubject != "apple-user" || account.Provider != "apple" || account.Subject != "apple-user" {
 		t.Fatalf("apple identity = %+v", account)
+	}
+
+	if err := account.ApplyIdentity(auth.Identity{
+		Provider: "apple",
+		Subject:  "apple-other",
+		Email:    "other@example.com",
+	}, now); !errors.Is(err, ErrConflict) {
+		t.Fatalf("replaced subject error = %v, want conflict", err)
+	}
+	if err := account.ApplyIdentity(auth.Identity{
+		Provider: "apple",
+		Subject:  "apple-user",
+		Email:    "unverified@example.com",
+	}, now); err != nil {
+		t.Fatalf("unverified email: %v", err)
+	}
+	if account.Email != "ada@example.com" || !account.EmailVerified {
+		t.Fatalf("unverified email changed account = %+v", account)
 	}
 }
