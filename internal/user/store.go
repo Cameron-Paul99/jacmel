@@ -174,7 +174,11 @@ func (s *Store) UpsertIdentity(ctx context.Context, identity auth.Identity, now 
 	if errors.Is(err, ErrDuplicate) {
 		return s.reloadAfterDuplicate(ctx, identity, now)
 	}
-	return created, err
+	if err != nil {
+		return User{}, err
+	}
+	created.RememberLogin(identity)
+	return created, nil
 }
 
 func (s *Store) findLinkableEmail(ctx context.Context, identity auth.Identity) (User, bool, error) {
@@ -192,11 +196,45 @@ func (s *Store) findLinkableEmail(ctx context.Context, identity auth.Identity) (
 }
 
 func (s *Store) saveIdentity(ctx context.Context, account User, identity auth.Identity, now time.Time) (User, error) {
+	identity, err := s.emailForLogin(ctx, account, identity)
+	if err != nil {
+		return User{}, err
+	}
 	before := account
 	if err := account.ApplyIdentity(identity, now); err != nil {
 		return User{}, err
 	}
-	return s.setFields(ctx, account.ID, identityFields(before, account))
+	saved, err := s.setFields(ctx, account.ID, identityFields(before, account))
+	if errors.Is(err, ErrDuplicate) && identity.Email != "" && identity.Email != before.Email {
+		identity.Email = ""
+		account = before
+		if applyErr := account.ApplyIdentity(identity, now); applyErr != nil {
+			return User{}, applyErr
+		}
+		saved, err = s.setFields(ctx, account.ID, identityFields(before, account))
+	}
+	if err != nil {
+		return User{}, err
+	}
+	saved.RememberLogin(identity)
+	return saved, nil
+}
+
+// emailForLogin drops a verified provider email that another account already owns.
+// The existing subject can still sign in, and the stored email stays unchanged.
+func (s *Store) emailForLogin(ctx context.Context, account User, identity auth.Identity) (auth.Identity, error) {
+	email := NormalizeEmail(identity.Email)
+	if !identity.EmailVerified || email == "" || email == account.Email {
+		return identity, nil
+	}
+	owner, found, err := s.findByEmail(ctx, email)
+	if err != nil {
+		return auth.Identity{}, err
+	}
+	if found && owner.ID != account.ID {
+		identity.Email = ""
+	}
+	return identity, nil
 }
 
 func (s *Store) reloadAfterDuplicate(ctx context.Context, identity auth.Identity, now time.Time) (User, error) {
@@ -409,9 +447,11 @@ func (s *MemoryStore) UpsertIdentity(ctx context.Context, identity auth.Identity
 	}
 	if index >= 0 {
 		account := s.users[index]
+		identity = s.emailForLogin(account, identity)
 		if err := account.ApplyIdentity(identity, now); err != nil {
 			return User{}, err
 		}
+		account.RememberLogin(identity)
 		s.users[index] = account
 		return account, nil
 	}
@@ -498,6 +538,17 @@ func (s *MemoryStore) indexBySubject(identity auth.Identity) int {
 		}
 	}
 	return -1
+}
+
+func (s *MemoryStore) emailForLogin(account User, identity auth.Identity) auth.Identity {
+	email := NormalizeEmail(identity.Email)
+	if !identity.EmailVerified || email == "" || email == account.Email {
+		return identity
+	}
+	if index := s.indexByEmail(email); index >= 0 && s.users[index].ID != account.ID {
+		identity.Email = ""
+	}
+	return identity
 }
 
 func (s *MemoryStore) indexByEmail(email string) int {

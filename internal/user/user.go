@@ -187,8 +187,7 @@ func (u *User) ApplyIdentity(identity auth.Identity, now time.Time) error {
 	case "apple":
 		u.AppleSubject = identity.Subject
 	}
-	u.Provider = identity.Provider
-	u.Subject = identity.Subject
+	u.RememberLogin(identity)
 	u.UpdatedAt = now.UTC()
 	if u.CreatedAt.IsZero() {
 		u.CreatedAt = u.UpdatedAt
@@ -208,6 +207,13 @@ func (u *User) providerConflict(identity auth.Identity) error {
 		}
 	}
 	return nil
+}
+
+// RememberLogin copies the provider and subject from this login onto the user.
+// Those fields are returned to the client and are not stored.
+func (u *User) RememberLogin(identity auth.Identity) {
+	u.Provider = identity.Provider
+	u.Subject = identity.Subject
 }
 
 // CanLinkEmail reports whether a verified provider email may be attached to this account.

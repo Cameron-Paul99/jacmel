@@ -10,6 +10,28 @@ import (
 	"github.com/Cameron-Paul99/jacmel/internal/database"
 )
 
+func TestEnsureIndexesOnFreshDatabase(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	client, err := database.Connect(ctx, "mongodb://127.0.0.1:27017/jacmel_user_fresh_index_test")
+	if err != nil {
+		t.Skipf("local MongoDB is not reachable: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = client.Database().Drop(context.Background())
+		_ = client.Close(context.Background())
+	})
+	if err := client.Database().Drop(ctx); err != nil {
+		t.Fatalf("drop database: %v", err)
+	}
+
+	store := NewStore(client.Database())
+	if err := store.EnsureIndexes(ctx); err != nil {
+		t.Fatalf("EnsureIndexes on a fresh database: %v", err)
+	}
+}
+
 func TestMongoStoreCreatesUser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -151,7 +173,7 @@ func TestMongoStoreSavesProviderProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("google upsert: %v", err)
 	}
-	if google.ID == "" || google.Name != "Person Example" || google.Picture == "" || google.GoogleSubject != "google-user" {
+	if google.ID == "" || google.Name != "Person Example" || google.Picture == "" || google.GoogleSubject != "google-user" || google.Provider != "google" || google.Subject != "google-user" {
 		t.Fatalf("google user = %+v", google)
 	}
 
@@ -164,7 +186,7 @@ func TestMongoStoreSavesProviderProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("google update: %v", err)
 	}
-	if updated.ID != google.ID || updated.Picture != "https://example.com/updated.png" || updated.Locale != "en-US" || updated.Name != "Person Example" {
+	if updated.ID != google.ID || updated.Picture != "https://example.com/updated.png" || updated.Locale != "en-US" || updated.Name != "Person Example" || updated.Provider != "google" || updated.Subject != "google-user" {
 		t.Fatalf("updated google user = %+v", updated)
 	}
 
@@ -236,5 +258,19 @@ func TestMongoStoreSavesProviderProfiles(t *testing.T) {
 		EmailVerified: true,
 	}, now); !errors.Is(err, ErrConflict) {
 		t.Fatalf("replaced google subject error = %v, want conflict", err)
+	}
+
+	changed, err := store.UpsertIdentity(ctx, auth.Identity{
+		Provider:      "google",
+		Subject:       "google-user",
+		Email:         "owner@example.com",
+		EmailVerified: true,
+		Picture:       "https://example.com/changed.png",
+	}, now.Add(2*time.Hour))
+	if err != nil {
+		t.Fatalf("login with an email owned by another account: %v", err)
+	}
+	if changed.ID != google.ID || changed.Email != "person@example.com" || changed.Picture != "https://example.com/changed.png" || changed.Provider != "google" || changed.Subject != "google-user" {
+		t.Fatalf("login after email conflict = %+v", changed)
 	}
 }
