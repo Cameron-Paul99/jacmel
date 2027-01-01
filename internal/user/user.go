@@ -66,6 +66,9 @@ func New(input Signup, now time.Time) (User, error) {
 	if utf8.RuneCountInString(input.Password) < 8 {
 		return User{}, fmt.Errorf("%w: password must be at least 8 characters", ErrInvalid)
 	}
+	if len(input.Password) > 72 {
+		return User{}, fmt.Errorf("%w: password must be at most 72 bytes", ErrInvalid)
+	}
 	parsedBirthDate, err := time.Parse("2006-01-02", birthDate)
 	if err != nil {
 		return User{}, fmt.Errorf("%w: birth_date must be YYYY-MM-DD", ErrInvalid)

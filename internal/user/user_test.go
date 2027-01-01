@@ -2,6 +2,7 @@ package user
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +30,16 @@ func TestNewHashesPassword(t *testing.T) {
 	if err := bcrypt.CompareHashAndPassword([]byte(account.PasswordHash), []byte("correct-horse")); err != nil {
 		t.Fatalf("hash does not match password: %v", err)
 	}
+
+	password := strings.Repeat("b", 72)
+	if _, err := New(Signup{
+		Email:     "ada@example.com",
+		Username:  "ada_lovelace",
+		Password:  password,
+		BirthDate: "1815-12-10",
+	}, time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("72-byte password: %v", err)
+	}
 }
 
 func TestNewRejectsInvalidSignup(t *testing.T) {
@@ -37,6 +48,7 @@ func TestNewRejectsInvalidSignup(t *testing.T) {
 		{Email: "not-an-email", Username: "ada_lovelace", Password: "correct-horse", BirthDate: "1815-12-10"},
 		{Email: "ada@example.com", Username: "a", Password: "correct-horse", BirthDate: "1815-12-10"},
 		{Email: "ada@example.com", Username: "ada_lovelace", Password: "short", BirthDate: "1815-12-10"},
+		{Email: "ada@example.com", Username: "ada_lovelace", Password: strings.Repeat("a", 73), BirthDate: "1815-12-10"},
 		{Email: "ada@example.com", Username: "ada_lovelace", Password: "correct-horse", BirthDate: "12/10/1815"},
 		{Email: "ada@example.com", Username: "ada_lovelace", Password: "correct-horse", BirthDate: "2027-01-02"},
 	}
