@@ -4,9 +4,7 @@ Interactive social media app.
 
 ## Stack
 
-- **Go + Gin** — backend API and server-rendered web
-- **Flutter** — native mobile
-- **HTMX + Go** — web and mobile web (PWA)
+- **Go** — backend
 
 ## Go backend
 
