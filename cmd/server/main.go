@@ -43,7 +43,7 @@ func run(logger *slog.Logger) error {
 
 	server := &http.Server{
 		Addr:              cfg.Addr(),
-		Handler:           httpserver.New(logger, login),
+		Handler:           httpserver.New(logger, login, cfg.CORSOrigins),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

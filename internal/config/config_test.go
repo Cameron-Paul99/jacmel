@@ -64,3 +64,15 @@ func TestLoadGoogleAndAppleAuth(t *testing.T) {
 		t.Fatalf("Apple private key = %q", cfg.Apple.PrivateKey)
 	}
 }
+
+func TestLoadCORSOrigins(t *testing.T) {
+	t.Setenv("CORS_ALLOWED_ORIGINS", " https://app.example.com, http://localhost:7357 ")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(cfg.CORSOrigins) != 2 || cfg.CORSOrigins[0] != "https://app.example.com" || cfg.CORSOrigins[1] != "http://localhost:7357" {
+		t.Fatalf("CORSOrigins = %#v", cfg.CORSOrigins)
+	}
+}

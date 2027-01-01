@@ -13,6 +13,7 @@ const defaultPort = 8080
 type Config struct {
 	Port            int
 	AuthStateSecret string
+	CORSOrigins     []string
 	Google          GoogleAuth
 	Apple           AppleAuth
 }
@@ -62,6 +63,7 @@ func Load() (Config, error) {
 	return Config{
 		Port:            port,
 		AuthStateSecret: os.Getenv("AUTH_STATE_SECRET"),
+		CORSOrigins:     splitCSV(os.Getenv("CORS_ALLOWED_ORIGINS")),
 		Google: GoogleAuth{
 			ClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
 			ClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
@@ -80,6 +82,21 @@ func Load() (Config, error) {
 // Addr is the listen address for the HTTP server.
 func (c Config) Addr() string {
 	return fmt.Sprintf(":%d", c.Port)
+}
+
+func splitCSV(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func loadApplePrivateKey() (string, error) {
