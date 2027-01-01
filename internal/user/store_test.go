@@ -49,6 +49,19 @@ func TestMongoStoreCreatesUser(t *testing.T) {
 	if _, err := store.Create(ctx, account); !errors.Is(err, ErrDuplicate) {
 		t.Fatalf("duplicate Create error = %v, want duplicate", err)
 	}
+
+	found, ok, err := store.FindByID(ctx, created.ID)
+	if err != nil || !ok || found.Username != "ada_lovelace" {
+		t.Fatalf("FindByID = %+v, found = %v, err = %v", found, ok, err)
+	}
+	found.Username = "ada_l"
+	saved, err := store.Save(ctx, found)
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if saved.Username != "ada_l" {
+		t.Fatalf("saved username = %q", saved.Username)
+	}
 }
 
 func TestMongoStoreSavesProviderProfiles(t *testing.T) {

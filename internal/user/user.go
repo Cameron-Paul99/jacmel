@@ -18,6 +18,7 @@ var (
 	ErrInvalid      = errors.New("invalid user")
 	ErrDuplicate    = errors.New("email or username already exists")
 	ErrConflict     = errors.New("account cannot be linked")
+	ErrNotFound     = errors.New("user not found")
 	usernamePattern = regexp.MustCompile(`^[A-Za-z0-9_]{3,30}$`)
 )
 
@@ -61,8 +62,9 @@ func New(input Signup, now time.Time) (User, error) {
 	if err != nil || parsedEmail.Address != email {
 		return User{}, fmt.Errorf("%w: email is invalid", ErrInvalid)
 	}
-	if !usernamePattern.MatchString(username) {
-		return User{}, fmt.Errorf("%w: username must be 3-30 letters, numbers, or underscores", ErrInvalid)
+	username, err = NormalizeUsername(username)
+	if err != nil {
+		return User{}, err
 	}
 	if utf8.RuneCountInString(input.Password) < 8 {
 		return User{}, fmt.Errorf("%w: password must be at least 8 characters", ErrInvalid)
@@ -70,13 +72,9 @@ func New(input Signup, now time.Time) (User, error) {
 	if len(input.Password) > 72 {
 		return User{}, fmt.Errorf("%w: password must be at most 72 bytes", ErrInvalid)
 	}
-	parsedBirthDate, err := time.Parse("2006-01-02", birthDate)
+	birthDate, err = NormalizeBirthDate(birthDate, now)
 	if err != nil {
-		return User{}, fmt.Errorf("%w: birth_date must be YYYY-MM-DD", ErrInvalid)
-	}
-	today := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day(), 0, 0, 0, 0, time.UTC)
-	if parsedBirthDate.After(today) {
-		return User{}, fmt.Errorf("%w: birth_date cannot be in the future", ErrInvalid)
+		return User{}, err
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
@@ -101,6 +99,29 @@ func (u User) CheckPassword(password string) bool {
 		return false
 	}
 	return bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) == nil
+}
+
+// NormalizeUsername trims and checks a username.
+func NormalizeUsername(username string) (string, error) {
+	username = strings.TrimSpace(username)
+	if !usernamePattern.MatchString(username) {
+		return "", fmt.Errorf("%w: username must be 3-30 letters, numbers, or underscores", ErrInvalid)
+	}
+	return username, nil
+}
+
+// NormalizeBirthDate checks a birth date in YYYY-MM-DD form.
+func NormalizeBirthDate(birthDate string, now time.Time) (string, error) {
+	birthDate = strings.TrimSpace(birthDate)
+	parsedBirthDate, err := time.Parse("2006-01-02", birthDate)
+	if err != nil {
+		return "", fmt.Errorf("%w: birth_date must be YYYY-MM-DD", ErrInvalid)
+	}
+	today := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day(), 0, 0, 0, 0, time.UTC)
+	if parsedBirthDate.After(today) {
+		return "", fmt.Errorf("%w: birth_date cannot be in the future", ErrInvalid)
+	}
+	return birthDate, nil
 }
 
 // NormalizeEmail lowercases and trims an email address.

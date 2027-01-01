@@ -218,6 +218,23 @@ func (s *Store) reloadAfterDuplicate(ctx context.Context, identity auth.Identity
 	return s.saveIdentity(ctx, account, identity, now)
 }
 
+// FindByID returns the user with the given id.
+func (s *Store) FindByID(ctx context.Context, id string) (User, bool, error) {
+	objectID, err := bson.ObjectIDFromHex(strings.TrimSpace(id))
+	if err != nil {
+		return User{}, false, nil
+	}
+	return s.findOne(ctx, bson.M{"_id": objectID})
+}
+
+// Save replaces a stored user.
+func (s *Store) Save(ctx context.Context, account User) (User, error) {
+	if err := s.replace(ctx, account); err != nil {
+		return User{}, err
+	}
+	return account, nil
+}
+
 // FindByLogin returns the user for a username or email address.
 func (s *Store) FindByLogin(ctx context.Context, login string) (User, bool, error) {
 	login = strings.TrimSpace(login)
@@ -309,6 +326,8 @@ type Accounts interface {
 	Creator
 	UpsertIdentity(ctx context.Context, identity auth.Identity, now time.Time) (User, error)
 	FindByLogin(ctx context.Context, login string) (User, bool, error)
+	FindByID(ctx context.Context, id string) (User, bool, error)
+	Save(ctx context.Context, account User) (User, error)
 }
 
 // MemoryStore is an in-memory user store for tests.
@@ -358,6 +377,38 @@ func (s *MemoryStore) UpsertIdentity(ctx context.Context, identity auth.Identity
 		return User{}, err
 	}
 	return s.Create(ctx, account)
+}
+
+// FindByID returns the user with the given id.
+func (s *MemoryStore) FindByID(_ context.Context, id string) (User, bool, error) {
+	for _, account := range s.users {
+		if account.ID == id {
+			return account, true, nil
+		}
+	}
+	return User{}, false, nil
+}
+
+// Save replaces a stored user unless the username is already used.
+func (s *MemoryStore) Save(_ context.Context, account User) (User, error) {
+	index := -1
+	for i, existing := range s.users {
+		if existing.ID == account.ID {
+			index = i
+			continue
+		}
+		if account.Username != "" && existing.Username == account.Username {
+			return User{}, ErrDuplicate
+		}
+		if account.Email != "" && existing.Email == account.Email {
+			return User{}, ErrDuplicate
+		}
+	}
+	if index < 0 {
+		return User{}, ErrNotFound
+	}
+	s.users[index] = account
+	return account, nil
 }
 
 // FindByLogin returns the user for a username or email address.
