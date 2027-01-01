@@ -14,6 +14,7 @@ type Config struct {
 	Port            int
 	AuthStateSecret string
 	CORSOrigins     []string
+	MongoURI        string
 	Google          GoogleAuth
 	Apple           AppleAuth
 }
@@ -64,6 +65,7 @@ func Load() (Config, error) {
 		Port:            port,
 		AuthStateSecret: os.Getenv("AUTH_STATE_SECRET"),
 		CORSOrigins:     splitCSV(os.Getenv("CORS_ALLOWED_ORIGINS")),
+		MongoURI:        strings.TrimSpace(os.Getenv("MONGO_URI")),
 		Google: GoogleAuth{
 			ClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
 			ClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),

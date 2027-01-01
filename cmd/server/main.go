@@ -14,6 +14,7 @@ import (
 
 	"github.com/Cameron-Paul99/jacmel/internal/auth"
 	"github.com/Cameron-Paul99/jacmel/internal/config"
+	"github.com/Cameron-Paul99/jacmel/internal/database"
 	"github.com/Cameron-Paul99/jacmel/internal/httpserver"
 )
 
@@ -39,11 +40,24 @@ func run(logger *slog.Logger) error {
 		logger.Warn("AUTH_STATE_SECRET is unset; using an ephemeral secret for this process")
 	}
 
+	db, err := database.Connect(context.Background(), cfg.MongoURI)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := db.Close(closeCtx); err != nil {
+			logger.Error("mongodb disconnect failed", "err", err)
+		}
+	}()
+	logger.Info("connected to mongodb", "database", db.Name())
+
 	gin.SetMode(gin.ReleaseMode)
 
 	server := &http.Server{
 		Addr:              cfg.Addr(),
-		Handler:           httpserver.New(logger, login, cfg.CORSOrigins),
+		Handler:           httpserver.New(logger, login, cfg.CORSOrigins, db),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

@@ -2,7 +2,9 @@ package httpserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -21,7 +23,7 @@ func TestHealthz(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -39,11 +41,48 @@ func TestHealthz(t *testing.T) {
 	}
 }
 
+func TestHealthzReportsMongoDown(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	rec := httptest.NewRecorder()
+
+	New(nil, nil, nil, stubPinger{err: errors.New("no mongo")}).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
+	}
+}
+
+func TestHealthzReportsMongoUp(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	rec := httptest.NewRecorder()
+
+	New(nil, nil, nil, stubPinger{}).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body["mongodb"] != "up" {
+		t.Fatalf("mongodb = %q, want up", body["mongodb"])
+	}
+}
+
+type stubPinger struct {
+	err error
+}
+
+func (s stubPinger) Ping(context.Context) error {
+	return s.err
+}
+
 func TestRoot(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -67,7 +106,7 @@ func TestUnknownPath(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/missing", nil)
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
@@ -78,7 +117,7 @@ func TestAuthLoginUnavailableWithoutConfig(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/auth/google/login?format=json", nil)
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
@@ -88,7 +127,7 @@ func TestAuthLoginUnavailableWithoutConfig(t *testing.T) {
 func TestPanicRequestIsLogged(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))
-	r := New(logger, nil, nil)
+	r := New(logger, nil, nil, nil)
 	r.GET("/panic", func(c *gin.Context) {
 		panic("boom")
 	})
