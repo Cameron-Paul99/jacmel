@@ -192,13 +192,11 @@ func (s *Store) findLinkableEmail(ctx context.Context, identity auth.Identity) (
 }
 
 func (s *Store) saveIdentity(ctx context.Context, account User, identity auth.Identity, now time.Time) (User, error) {
+	before := account
 	if err := account.ApplyIdentity(identity, now); err != nil {
 		return User{}, err
 	}
-	if err := s.replace(ctx, account); err != nil {
-		return User{}, err
-	}
-	return account, nil
+	return s.setFields(ctx, account.ID, identityFields(before, account))
 }
 
 func (s *Store) reloadAfterDuplicate(ctx context.Context, identity auth.Identity, now time.Time) (User, error) {
@@ -227,12 +225,14 @@ func (s *Store) FindByID(ctx context.Context, id string) (User, bool, error) {
 	return s.findOne(ctx, bson.M{"_id": objectID})
 }
 
-// Save replaces a stored user.
-func (s *Store) Save(ctx context.Context, account User) (User, error) {
-	if err := s.replace(ctx, account); err != nil {
+// UpdateProfile sets the given username, birth date, or both.
+// Other stored fields are left unchanged.
+func (s *Store) UpdateProfile(ctx context.Context, id string, patch ProfilePatch, now time.Time) (User, error) {
+	set, err := patch.fields(now)
+	if err != nil {
 		return User{}, err
 	}
-	return account, nil
+	return s.setFields(ctx, id, bson.M(set))
 }
 
 // FindByLogin returns the user for a username or email address.
@@ -275,19 +275,63 @@ func (s *Store) findOne(ctx context.Context, filter bson.M) (User, bool, error) 
 	return account, true, nil
 }
 
-func (s *Store) replace(ctx context.Context, account User) error {
-	id, err := bson.ObjectIDFromHex(account.ID)
+func (s *Store) setFields(ctx context.Context, id string, set bson.M) (User, error) {
+	objectID, err := bson.ObjectIDFromHex(strings.TrimSpace(id))
 	if err != nil {
-		return fmt.Errorf("user id: %w", err)
+		return User{}, ErrNotFound
 	}
-	_, err = s.users.ReplaceOne(ctx, bson.M{"_id": id}, account)
+	var raw bson.Raw
+	err = s.users.FindOneAndUpdate(
+		ctx,
+		bson.M{"_id": objectID},
+		bson.M{"$set": set},
+		options.FindOneAndUpdate().SetReturnDocument(options.After),
+	).Decode(&raw)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return User{}, ErrNotFound
+	}
 	if mongo.IsDuplicateKeyError(err) {
-		return ErrDuplicate
+		return User{}, ErrDuplicate
 	}
 	if err != nil {
-		return fmt.Errorf("update user: %w", err)
+		return User{}, fmt.Errorf("update user: %w", err)
 	}
-	return nil
+	return decodeUser(raw)
+}
+
+func identityFields(before, after User) bson.M {
+	set := bson.M{"updated_at": after.UpdatedAt}
+	if after.Email != "" && after.Email != before.Email {
+		set["email"] = after.Email
+	}
+	if after.EmailVerified != before.EmailVerified {
+		set["email_verified"] = after.EmailVerified
+	}
+	if after.Name != "" && after.Name != before.Name {
+		set["name"] = after.Name
+	}
+	if after.GivenName != "" && after.GivenName != before.GivenName {
+		set["given_name"] = after.GivenName
+	}
+	if after.FamilyName != "" && after.FamilyName != before.FamilyName {
+		set["family_name"] = after.FamilyName
+	}
+	if after.Picture != "" && after.Picture != before.Picture {
+		set["picture"] = after.Picture
+	}
+	if after.Locale != "" && after.Locale != before.Locale {
+		set["locale"] = after.Locale
+	}
+	if after.PrivateEmail && !before.PrivateEmail {
+		set["private_email"] = true
+	}
+	if after.GoogleSubject != "" && after.GoogleSubject != before.GoogleSubject {
+		set["google_subject"] = after.GoogleSubject
+	}
+	if after.AppleSubject != "" && after.AppleSubject != before.AppleSubject {
+		set["apple_subject"] = after.AppleSubject
+	}
+	return set
 }
 
 func decodeUser(raw bson.Raw) (User, error) {
@@ -327,7 +371,7 @@ type Accounts interface {
 	UpsertIdentity(ctx context.Context, identity auth.Identity, now time.Time) (User, error)
 	FindByLogin(ctx context.Context, login string) (User, bool, error)
 	FindByID(ctx context.Context, id string) (User, bool, error)
-	Save(ctx context.Context, account User) (User, error)
+	UpdateProfile(ctx context.Context, id string, patch ProfilePatch, now time.Time) (User, error)
 }
 
 // MemoryStore is an in-memory user store for tests.
@@ -389,24 +433,33 @@ func (s *MemoryStore) FindByID(_ context.Context, id string) (User, bool, error)
 	return User{}, false, nil
 }
 
-// Save replaces a stored user unless the username is already used.
-func (s *MemoryStore) Save(_ context.Context, account User) (User, error) {
+// UpdateProfile sets the given username, birth date, or both.
+// Other stored fields are left unchanged.
+func (s *MemoryStore) UpdateProfile(_ context.Context, id string, patch ProfilePatch, now time.Time) (User, error) {
+	if _, err := patch.fields(now); err != nil {
+		return User{}, err
+	}
 	index := -1
 	for i, existing := range s.users {
-		if existing.ID == account.ID {
+		if existing.ID == id {
 			index = i
 			continue
 		}
-		if account.Username != "" && existing.Username == account.Username {
-			return User{}, ErrDuplicate
-		}
-		if account.Email != "" && existing.Email == account.Email {
+		if patch.Username != nil && existing.Username == *patch.Username {
 			return User{}, ErrDuplicate
 		}
 	}
 	if index < 0 {
 		return User{}, ErrNotFound
 	}
+	account := s.users[index]
+	if patch.Username != nil {
+		account.Username = *patch.Username
+	}
+	if patch.BirthDate != nil {
+		account.BirthDate = *patch.BirthDate
+	}
+	account.UpdatedAt = now.UTC()
 	s.users[index] = account
 	return account, nil
 }

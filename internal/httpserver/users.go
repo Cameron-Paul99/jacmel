@@ -25,22 +25,29 @@ type profileUpdate struct {
 
 func setProfile(users user.Accounts) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if users == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "user storage is unavailable"})
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxSignupBody)
 		var input profileUpdate
-		account, ok := loadUserForUpdate(c, users, &input)
-		if !ok {
+		if err := c.ShouldBindJSON(&input); err != nil {
+			writeBindError(c, err, "id and username or birth_date are required")
 			return
 		}
-		if input.Username == "" && input.BirthDate == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "username or birth_date is required"})
+		if input.ID == "" || (input.Username == "" && input.BirthDate == "") {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "id and username or birth_date are required"})
 			return
 		}
+
+		var patch user.ProfilePatch
 		if input.Username != "" {
 			username, err := user.NormalizeUsername(input.Username)
 			if err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
-			account.Username = username
+			patch.Username = &username
 		}
 		if input.BirthDate != "" {
 			birthDate, err := user.NormalizeBirthDate(input.BirthDate, time.Now())
@@ -48,55 +55,24 @@ func setProfile(users user.Accounts) gin.HandlerFunc {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
-			account.BirthDate = birthDate
+			patch.BirthDate = &birthDate
 		}
-		account.UpdatedAt = time.Now().UTC()
-		saveUser(c, users, account)
-	}
-}
 
-func loadUserForUpdate(c *gin.Context, users user.Accounts, input *profileUpdate) (user.User, bool) {
-	if users == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "user storage is unavailable"})
-		return user.User{}, false
+		saved, err := users.UpdateProfile(c.Request.Context(), input.ID, patch, time.Now())
+		if errors.Is(err, user.ErrDuplicate) {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
+		if errors.Is(err, user.ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			return
+		}
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "could not update user"})
+			return
+		}
+		c.JSON(http.StatusOK, saved)
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxSignupBody)
-	if err := c.ShouldBindJSON(input); err != nil {
-		writeBindError(c, err, "id and username or birth_date are required")
-		return user.User{}, false
-	}
-	if input.ID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "id and username or birth_date are required"})
-		return user.User{}, false
-	}
-
-	account, found, err := users.FindByID(c.Request.Context(), input.ID)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not update user"})
-		return user.User{}, false
-	}
-	if !found {
-		c.JSON(http.StatusNotFound, gin.H{"error": user.ErrNotFound.Error()})
-		return user.User{}, false
-	}
-	return account, true
-}
-
-func saveUser(c *gin.Context, users user.Accounts, account user.User) {
-	saved, err := users.Save(c.Request.Context(), account)
-	if errors.Is(err, user.ErrDuplicate) {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
-		return
-	}
-	if errors.Is(err, user.ErrNotFound) {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-		return
-	}
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not update user"})
-		return
-	}
-	c.JSON(http.StatusOK, saved)
 }
 
 func writeBindError(c *gin.Context, err error, missing string) {

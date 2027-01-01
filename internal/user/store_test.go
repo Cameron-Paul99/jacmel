@@ -54,13 +54,67 @@ func TestMongoStoreCreatesUser(t *testing.T) {
 	if err != nil || !ok || found.Username != "ada_lovelace" {
 		t.Fatalf("FindByID = %+v, found = %v, err = %v", found, ok, err)
 	}
-	found.Username = "ada_l"
-	saved, err := store.Save(ctx, found)
+	username := "ada_l"
+	saved, err := store.UpdateProfile(ctx, created.ID, ProfilePatch{Username: &username}, time.Now())
 	if err != nil {
-		t.Fatalf("Save: %v", err)
+		t.Fatalf("UpdateProfile: %v", err)
 	}
-	if saved.Username != "ada_l" {
-		t.Fatalf("saved username = %q", saved.Username)
+	if saved.Username != "ada_l" || saved.BirthDate != "1815-12-10" || saved.Email != "ada@example.com" {
+		t.Fatalf("updated user = %+v", saved)
+	}
+}
+
+func TestUpdateProfileKeepsProviderFields(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	client, err := database.Connect(ctx, "mongodb://127.0.0.1:27017/jacmel_user_profile_test")
+	if err != nil {
+		t.Skipf("local MongoDB is not reachable: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = client.Database().Drop(context.Background())
+		_ = client.Close(context.Background())
+	})
+
+	store := NewStore(client.Database())
+	if err := store.EnsureIndexes(ctx); err != nil {
+		t.Fatalf("EnsureIndexes: %v", err)
+	}
+
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	account, err := store.UpsertIdentity(ctx, auth.Identity{
+		Provider:      "google",
+		Subject:       "google-user",
+		Email:         "person@example.com",
+		EmailVerified: true,
+		Name:          "Person Example",
+		Picture:       "https://example.com/person.png",
+	}, now)
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+
+	username := "person_one"
+	birthDate := "1815-12-10"
+	updated, err := store.UpdateProfile(ctx, account.ID, ProfilePatch{Username: &username, BirthDate: &birthDate}, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("UpdateProfile: %v", err)
+	}
+	if updated.Username != username || updated.BirthDate != birthDate || updated.Picture != "https://example.com/person.png" || updated.GoogleSubject != "google-user" || updated.Name != "Person Example" {
+		t.Fatalf("profile update = %+v", updated)
+	}
+
+	again, err := store.UpsertIdentity(ctx, auth.Identity{
+		Provider: "google",
+		Subject:  "google-user",
+		Picture:  "https://example.com/updated.png",
+	}, now.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("google update: %v", err)
+	}
+	if again.Username != username || again.BirthDate != birthDate || again.Picture != "https://example.com/updated.png" || again.Name != "Person Example" {
+		t.Fatalf("login after profile update = %+v", again)
 	}
 }
 

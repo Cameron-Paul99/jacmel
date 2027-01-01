@@ -44,6 +44,27 @@ type User struct {
 	UpdatedAt     time.Time `bson:"updated_at" json:"updated_at"`
 }
 
+// ProfilePatch is the profile fields to change.
+// A nil field is left unchanged.
+type ProfilePatch struct {
+	Username  *string
+	BirthDate *string
+}
+
+func (p ProfilePatch) fields(now time.Time) (map[string]any, error) {
+	if p.Username == nil && p.BirthDate == nil {
+		return nil, fmt.Errorf("%w: username or birth_date is required", ErrInvalid)
+	}
+	set := map[string]any{"updated_at": now.UTC()}
+	if p.Username != nil {
+		set["username"] = *p.Username
+	}
+	if p.BirthDate != nil {
+		set["birth_date"] = *p.BirthDate
+	}
+	return set, nil
+}
+
 // Signup is the account information accepted when creating a user.
 type Signup struct {
 	Email     string `json:"email"`
