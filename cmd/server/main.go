@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/Cameron-Paul99/jacmel/internal/config"
 	"github.com/Cameron-Paul99/jacmel/internal/httpserver"
 )
@@ -27,6 +29,8 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+
+	gin.SetMode(gin.ReleaseMode)
 
 	server := &http.Server{
 		Addr:              cfg.Addr(),
