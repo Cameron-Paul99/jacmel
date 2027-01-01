@@ -22,8 +22,14 @@ type jwksVerifier struct {
 
 	mu        sync.Mutex
 	refreshMu sync.Mutex
+	refresh   *jwksRefresh
 	keys      map[string]*rsa.PublicKey
 	fetched   time.Time
+}
+
+type jwksRefresh struct {
+	done chan struct{}
+	err  error
 }
 
 type jwksDocument struct {
@@ -86,30 +92,59 @@ func (v *jwksVerifier) key(ctx context.Context, kid string) (*rsa.PublicKey, err
 		return key, nil
 	}
 
+	refresh, leader := v.joinRefresh()
+	if !leader {
+		select {
+		case <-refresh.done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return v.keyAfterRefresh(kid, refresh.err)
+	}
+
+	keys, err := v.fetch(context.WithoutCancel(ctx))
+	if err == nil {
+		v.mu.Lock()
+		v.keys = keys
+		v.fetched = v.now()
+		v.mu.Unlock()
+	}
+	v.finishRefresh(refresh, err)
+	return v.keyAfterRefresh(kid, err)
+}
+
+func (v *jwksVerifier) joinRefresh() (*jwksRefresh, bool) {
 	v.refreshMu.Lock()
 	defer v.refreshMu.Unlock()
+	if v.refresh != nil {
+		return v.refresh, false
+	}
+	refresh := &jwksRefresh{done: make(chan struct{})}
+	v.refresh = refresh
+	return refresh, true
+}
 
+func (v *jwksVerifier) finishRefresh(refresh *jwksRefresh, err error) {
+	refresh.err = err
+	v.refreshMu.Lock()
+	if v.refresh == refresh {
+		v.refresh = nil
+	}
+	v.refreshMu.Unlock()
+	close(refresh.done)
+}
+
+func (v *jwksVerifier) keyAfterRefresh(kid string, refreshErr error) (*rsa.PublicKey, error) {
 	if key, ok := v.cachedKey(kid); ok {
 		return key, nil
 	}
-
-	keys, err := v.fetch(ctx)
-	if err != nil {
+	if refreshErr != nil {
 		if key, ok := v.anyCachedKey(kid); ok {
 			return key, nil
 		}
-		return nil, err
+		return nil, refreshErr
 	}
-
-	v.mu.Lock()
-	v.keys = keys
-	v.fetched = v.now()
-	key, ok := v.keys[kid]
-	v.mu.Unlock()
-	if !ok {
-		return nil, fmt.Errorf("unknown signing key")
-	}
-	return key, nil
+	return nil, fmt.Errorf("unknown signing key")
 }
 
 func (v *jwksVerifier) cachedKey(kid string) (*rsa.PublicKey, bool) {
