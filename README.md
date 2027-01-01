@@ -30,8 +30,7 @@ Set `MONGO_URI` to the MongoDB connection string. For a local MongoDB Community 
 | GET, POST | `/auth/apple/callback` | Finish Apple login, save the user, and return the stored record |
 | POST | `/users` | Create a user from email, username, password, and birth date |
 | POST | `/auth/login` | Sign in with a username or email, and a password |
-| POST | `/users/username` | Set a user's username |
-| POST | `/users/birth-date` | Set a user's birth date |
+| POST | `/users/profile` | Set a user's username, birth date, or both |
 
 Google and Apple login call the provider authorization, token, JWKS, and Google userinfo APIs. A successful callback creates or updates the user with the details those APIs return: provider subject, email, email verification, name, and for Google also given name, family name, picture, and locale. Apple also saves the private-email flag and the name sent on the first authorization. Username, password, and birth date stay unset until they are added later. The callback JSON includes `provider` and `subject`.
 
@@ -39,7 +38,7 @@ Google and Apple login call the provider authorization, token, JWKS, and Google 
 
 `POST /auth/login` accepts JSON with `password` and either `login`, `email`, or `username`. A successful sign-in returns the user. The response does not include the password hash, and it does not issue a session.
 
-`POST /users/username` accepts JSON with `id` and `username`. `POST /users/birth-date` accepts JSON with `id` and `birth_date` (`YYYY-MM-DD`). Both return the updated user. Username rules match signup, and a username already in use returns 409. These endpoints use the user id from signup or login because a session is not issued yet.
+`POST /users/profile` accepts JSON with `id` and `username`, `birth_date` (`YYYY-MM-DD`), or both. It returns the updated user. A field left out stays unchanged. Username rules match signup, and a username already in use returns 409. This endpoint uses the user id from signup or login because a session is not issued yet.
 
 Browser clients such as the Flutter web login page can call these endpoints from a local origin. jacmel allows `http` and `https` origins on `localhost`, `127.0.0.1`, and `::1`, and answers CORS preflight requests. Set `CORS_ALLOWED_ORIGINS` to a comma-separated list for any other web origin.
 

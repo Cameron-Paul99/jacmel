@@ -14,80 +14,63 @@ const maxSignupBody = 4 << 10
 
 func registerUserRoutes(r *gin.Engine, users user.Accounts) {
 	r.POST("/users", createUser(users))
-	r.POST("/users/username", setUsername(users))
-	r.POST("/users/birth-date", setBirthDate(users))
+	r.POST("/users/profile", setProfile(users))
 }
 
-type usernameUpdate struct {
-	ID       string `json:"id"`
-	Username string `json:"username"`
-}
-
-type birthDateUpdate struct {
+type profileUpdate struct {
 	ID        string `json:"id"`
+	Username  string `json:"username"`
 	BirthDate string `json:"birth_date"`
 }
 
-func setUsername(users user.Accounts) gin.HandlerFunc {
+func setProfile(users user.Accounts) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var input usernameUpdate
-		account, ok := loadUserForUpdate(c, users, &input, "id and username are required")
+		var input profileUpdate
+		account, ok := loadUserForUpdate(c, users, &input)
 		if !ok {
 			return
 		}
-		username, err := user.NormalizeUsername(input.Username)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		if input.Username == "" && input.BirthDate == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "username or birth_date is required"})
 			return
 		}
-		account.Username = username
+		if input.Username != "" {
+			username, err := user.NormalizeUsername(input.Username)
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
+			account.Username = username
+		}
+		if input.BirthDate != "" {
+			birthDate, err := user.NormalizeBirthDate(input.BirthDate, time.Now())
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
+			account.BirthDate = birthDate
+		}
 		account.UpdatedAt = time.Now().UTC()
 		saveUser(c, users, account)
 	}
 }
 
-func setBirthDate(users user.Accounts) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var input birthDateUpdate
-		account, ok := loadUserForUpdate(c, users, &input, "id and birth_date are required")
-		if !ok {
-			return
-		}
-		birthDate, err := user.NormalizeBirthDate(input.BirthDate, time.Now())
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		account.BirthDate = birthDate
-		account.UpdatedAt = time.Now().UTC()
-		saveUser(c, users, account)
-	}
-}
-
-func loadUserForUpdate(c *gin.Context, users user.Accounts, input any, missing string) (user.User, bool) {
+func loadUserForUpdate(c *gin.Context, users user.Accounts, input *profileUpdate) (user.User, bool) {
 	if users == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "user storage is unavailable"})
 		return user.User{}, false
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxSignupBody)
 	if err := c.ShouldBindJSON(input); err != nil {
-		writeBindError(c, err, missing)
+		writeBindError(c, err, "id and username or birth_date are required")
+		return user.User{}, false
+	}
+	if input.ID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "id and username or birth_date are required"})
 		return user.User{}, false
 	}
 
-	id := ""
-	switch value := input.(type) {
-	case *usernameUpdate:
-		id = value.ID
-	case *birthDateUpdate:
-		id = value.ID
-	}
-	if id == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": missing})
-		return user.User{}, false
-	}
-
-	account, found, err := users.FindByID(c.Request.Context(), id)
+	account, found, err := users.FindByID(c.Request.Context(), input.ID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not update user"})
 		return user.User{}, false

@@ -14,22 +14,22 @@ func TestSetUsernameAndBirthDate(t *testing.T) {
 	store := &user.MemoryStore{}
 	created := createTestUser(t, store, `{"email":"ada@example.com","username":"ada_lovelace","password":"correct-horse","birth_date":"1815-12-10"}`)
 
-	usernameBody, err := json.Marshal(map[string]string{"id": created.ID, "username": "ada_l"})
+	body, err := json.Marshal(map[string]string{"id": created.ID, "username": "ada_l", "birth_date": "1815-12-11"})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	updated := postJSON(t, store, "/users/username", usernameBody, http.StatusOK)
-	if updated.Username != "ada_l" || updated.ID != created.ID {
-		t.Fatalf("username update = %+v", updated)
+	updated := postJSON(t, store, "/users/profile", body, http.StatusOK)
+	if updated.Username != "ada_l" || updated.BirthDate != "1815-12-11" || updated.ID != created.ID {
+		t.Fatalf("profile update = %+v", updated)
 	}
 
-	birthBody, err := json.Marshal(map[string]string{"id": created.ID, "birth_date": "1815-12-11"})
+	usernameOnly, err := json.Marshal(map[string]string{"id": created.ID, "username": "ada_lovelace"})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	updated = postJSON(t, store, "/users/birth-date", birthBody, http.StatusOK)
-	if updated.BirthDate != "1815-12-11" || updated.Username != "ada_l" {
-		t.Fatalf("birth date update = %+v", updated)
+	updated = postJSON(t, store, "/users/profile", usernameOnly, http.StatusOK)
+	if updated.Username != "ada_lovelace" || updated.BirthDate != "1815-12-11" {
+		t.Fatalf("username-only update = %+v", updated)
 	}
 }
 
@@ -42,25 +42,25 @@ func TestSetUsernameRejectsDuplicateAndInvalid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	postJSON(t, store, "/users/username", dup, http.StatusConflict)
+	postJSON(t, store, "/users/profile", dup, http.StatusConflict)
 
 	bad, err := json.Marshal(map[string]string{"id": second.ID, "username": "no"})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	postJSON(t, store, "/users/username", bad, http.StatusBadRequest)
+	postJSON(t, store, "/users/profile", bad, http.StatusBadRequest)
 
 	missing, err := json.Marshal(map[string]string{"id": "missing", "birth_date": "1906-12-09"})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	postJSON(t, store, "/users/birth-date", missing, http.StatusNotFound)
+	postJSON(t, store, "/users/profile", missing, http.StatusNotFound)
 
 	future, err := json.Marshal(map[string]string{"id": second.ID, "birth_date": "2099-01-01"})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	postJSON(t, store, "/users/birth-date", future, http.StatusBadRequest)
+	postJSON(t, store, "/users/profile", future, http.StatusBadRequest)
 }
 
 func createTestUser(t *testing.T, store *user.MemoryStore, body string) user.User {
