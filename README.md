@@ -31,6 +31,10 @@ Set `MONGO_URI` to the MongoDB connection string. For a local MongoDB Community 
 | POST | `/users` | Create a user from email, username, password, and birth date |
 | POST | `/auth/login` | Sign in with a username or email, and a password |
 | POST | `/users/profile` | Set a user's username, birth date, or both |
+| POST | `/permissions/camera` | Ask a user for device camera permission |
+| POST | `/permissions/audio` | Ask a user for device audio permission |
+| POST | `/permissions/notifications` | Ask a user for permission to send notifications |
+| POST | `/permissions/location` | Ask a user for device location permission |
 | POST | `/adventures` | Create an adventure that stories can continue |
 | POST | `/stories` | Create a standalone story or a story in an adventure |
 | POST | `/stories/:id/videos` | Add a video to a story |
@@ -43,6 +47,8 @@ Google and Apple login call the provider authorization, token, JWKS, and Google 
 `POST /auth/login` accepts JSON with `password` and either `login`, `email`, or `username`. A successful sign-in returns the user. The response does not include the password hash, and it does not issue a session.
 
 `POST /users/profile` accepts JSON with `id` and `username`, `birth_date` (`YYYY-MM-DD`), or both. It returns the updated user. A field left out stays unchanged. Username rules match signup, and a username already in use returns 409. This endpoint uses the user id from signup or login because a session is not issued yet.
+
+`POST /permissions/camera`, `POST /permissions/audio`, `POST /permissions/notifications`, and `POST /permissions/location` each accept JSON with `id`. They record that jacmel asked that user for the matching device permission and return `ask: true` with a message for the client. The phone or browser still shows the system permission dialog; the backend cannot grant camera, microphone, notification, or location access itself. These endpoints use the user id because a session is not issued yet. A later request for the same permission updates the saved request time. Other saved permissions stay unchanged.
 
 A story is a branching set of videos. `POST /adventures` accepts JSON with `creator_id` and `title`. `POST /stories` accepts JSON with `creator_id`, `title`, and either `standalone: true` or an `adventure_id`. A later story in the same adventure can set `previous_story_id` so choices from that earlier story carry over. `POST /stories/:id/videos` is a multipart upload with `creator_id` and a `video` file. The server reads the duration with `ffprobe` and requires a video stream. Every video in one story combined must stay within 5 minutes. The first video becomes the start of the story. Send `start=true` to make a later upload the start. `POST /stories/:id/choices` accepts JSON with `creator_id`, `video_id`, `at_ms`, `kind` (`choice` or `quick_time`), and at least two `options`. Each option has a `label` and a `next_video_id` in the same story. `at_ms` is the time in that video when the decision appears. A quick time event also needs `window_ms` and one option marked `miss: true`, because a missed quick time event is stored as a choice. These endpoints identify the creator by `creator_id` because a session is not issued yet. Video uploads are limited to 100 MiB. `ffprobe` must be installed to accept uploads.
 

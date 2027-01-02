@@ -284,6 +284,19 @@ func (s *Store) UpdateProfile(ctx context.Context, id string, patch ProfilePatch
 	return s.setFields(ctx, id, bson.M(set))
 }
 
+// RequestPermission records that the app asked this user for a device permission.
+func (s *Store) RequestPermission(ctx context.Context, id, name string, now time.Time) (User, error) {
+	if !ValidPermission(name) {
+		return User{}, fmt.Errorf("%w: unknown permission", ErrInvalid)
+	}
+	requestedAt := now.UTC()
+	return s.setFields(ctx, id, bson.M{
+		"permissions." + name + ".status":       PermissionRequested,
+		"permissions." + name + ".requested_at": requestedAt,
+		"updated_at":                            requestedAt,
+	})
+}
+
 // FindByLogin returns the user for a username or email address.
 func (s *Store) FindByLogin(ctx context.Context, login string) (User, bool, error) {
 	login = strings.TrimSpace(login)
@@ -421,6 +434,7 @@ type Accounts interface {
 	FindByLogin(ctx context.Context, login string) (User, bool, error)
 	FindByID(ctx context.Context, id string) (User, bool, error)
 	UpdateProfile(ctx context.Context, id string, patch ProfilePatch, now time.Time) (User, error)
+	RequestPermission(ctx context.Context, id, name string, now time.Time) (User, error)
 }
 
 // MemoryStore is an in-memory user store for tests.
@@ -513,6 +527,21 @@ func (s *MemoryStore) UpdateProfile(_ context.Context, id string, patch ProfileP
 	account.UpdatedAt = now.UTC()
 	s.users[index] = account
 	return account, nil
+}
+
+// RequestPermission records that the app asked this user for a device permission.
+func (s *MemoryStore) RequestPermission(_ context.Context, id, name string, now time.Time) (User, error) {
+	for i, account := range s.users {
+		if account.ID != id {
+			continue
+		}
+		if err := account.RequestPermission(name, now); err != nil {
+			return User{}, err
+		}
+		s.users[i] = account
+		return account, nil
+	}
+	return User{}, ErrNotFound
 }
 
 // FindByLogin returns the user for a username or email address.
