@@ -38,7 +38,7 @@ type Adventure struct {
 // Story is one branching set of videos and the decisions on them.
 type Story struct {
 	ID              string    `bson:"-" json:"id"`
-	CreatorID       string    `bson:"creator_id" json:"creator_id"`
+	CreatorID       string    `bson:"creator_id" json:"creator_id,omitempty"`
 	Title           string    `bson:"title" json:"title"`
 	Standalone      bool      `bson:"standalone" json:"standalone"`
 	AdventureID     string    `bson:"adventure_id,omitempty" json:"adventure_id,omitempty"`

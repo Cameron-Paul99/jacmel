@@ -245,6 +245,7 @@ func getStory(stories story.Library) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"error": story.ErrNotFound.Error()})
 			return
 		}
+		storyRecord.CreatorID = ""
 		c.JSON(http.StatusOK, storyRecord)
 	}
 }

@@ -188,10 +188,15 @@ func TestEditStoryContent(t *testing.T) {
 	uploadVideo(t, engine, tale.ID, creator.ID, http.StatusCreated)
 	uploadVideo(t, engine, tale.ID, creator.ID, http.StatusCreated)
 	reloaded := getStoryJSON(t, engine, "/stories/"+tale.ID, http.StatusOK)
-	decodeStoryJSON(t, reloaded, &tale)
-	if len(tale.Videos) != 3 || tale.DurationMS != 6000 {
-		t.Fatalf("reloaded story = %+v", tale)
+	if bytes.Contains(reloaded, []byte(`"creator_id"`)) {
+		t.Fatalf("public reload included creator_id: %s", reloaded)
 	}
+	var opened story.Story
+	decodeStoryJSON(t, reloaded, &opened)
+	if len(opened.Videos) != 3 || opened.DurationMS != 6000 || opened.CreatorID != "" {
+		t.Fatalf("reloaded story = %+v", opened)
+	}
+	tale = opened
 
 	played := getStoryBytes(t, engine, "/stories/"+tale.ID+"/videos/"+tale.Videos[0].ID, http.StatusOK)
 	if string(played) != "fake-video" {
