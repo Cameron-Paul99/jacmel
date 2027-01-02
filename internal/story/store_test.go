@@ -42,6 +42,20 @@ func TestFFprobeDuration(t *testing.T) {
 	if _, err := (FFprobe{}).DurationMS(context.Background(), audio); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("audio probe error = %v, want invalid", err)
 	}
+
+	cover := filepath.Join(t.TempDir(), "cover.jpg")
+	cmd = exec.Command("ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=red:s=64x64:d=1", "-frames:v", "1", cover)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg cover: %v (%s)", err, out)
+	}
+	song := filepath.Join(t.TempDir(), "song.mp3")
+	cmd = exec.Command("ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-i", cover, "-map", "0:a", "-map", "1:v", "-c:a", "libmp3lame", "-c:v", "mjpeg", "-disposition:v", "attached_pic", song)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg song: %v (%s)", err, out)
+	}
+	if _, err := (FFprobe{}).DurationMS(context.Background(), song); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("cover art probe error = %v, want invalid", err)
+	}
 }
 
 func TestFFprobeUnavailable(t *testing.T) {

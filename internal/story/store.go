@@ -139,10 +139,11 @@ func (s *Store) AddVideo(ctx context.Context, storyID string, video Video, file 
 		return Story{}, fmt.Errorf("store video: %w", err)
 	}
 	if _, err := io.Copy(stream, file); err != nil {
-		_ = stream.Abort()
+		s.discardUpload(ctx, stream)
 		return Story{}, fmt.Errorf("store video: %w", err)
 	}
 	if err := stream.Close(); err != nil {
+		s.discardUpload(ctx, stream)
 		return Story{}, fmt.Errorf("store video: %w", err)
 	}
 	if id, ok := stream.FileID.(bson.ObjectID); ok {
@@ -273,12 +274,25 @@ func (s *Store) replaceStory(ctx context.Context, story Story, expectedVersion i
 	return result.MatchedCount == 1, nil
 }
 
+func (s *Store) discardUpload(ctx context.Context, stream *mongo.GridFSUploadStream) {
+	_ = stream.Abort()
+	if stream.FileID != nil {
+		s.deleteStoredFile(ctx, stream.FileID)
+	}
+}
+
 func (s *Store) deleteFile(ctx context.Context, fileID string) {
 	id, err := bson.ObjectIDFromHex(fileID)
 	if err != nil {
 		return
 	}
-	_ = s.files.Delete(ctx, id)
+	s.deleteStoredFile(ctx, id)
+}
+
+func (s *Store) deleteStoredFile(ctx context.Context, fileID any) {
+	clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_ = s.files.Delete(clean, fileID)
 }
 
 func sameCreator(stored, incoming string) bool {

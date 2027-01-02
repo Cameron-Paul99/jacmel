@@ -21,7 +21,10 @@ type FFprobe struct{}
 
 type probeOutput struct {
 	Streams []struct {
-		CodecType string `json:"codec_type"`
+		CodecType   string `json:"codec_type"`
+		Disposition struct {
+			AttachedPic int `json:"attached_pic"`
+		} `json:"disposition"`
 	} `json:"streams"`
 	Format struct {
 		Duration string `json:"duration"`
@@ -33,7 +36,7 @@ func (FFprobe) DurationMS(ctx context.Context, path string) (int64, error) {
 	cmd := exec.CommandContext(ctx, "ffprobe",
 		"-v", "error",
 		"-show_entries", "format=duration",
-		"-show_entries", "stream=codec_type",
+		"-show_entries", "stream=codec_type:stream_disposition=attached_pic",
 		"-of", "json",
 		path,
 	)
@@ -55,7 +58,7 @@ func (FFprobe) DurationMS(ctx context.Context, path string) (int64, error) {
 	}
 	hasVideo := false
 	for _, stream := range probed.Streams {
-		if stream.CodecType == "video" {
+		if stream.CodecType == "video" && stream.Disposition.AttachedPic == 0 {
 			hasVideo = true
 			break
 		}
