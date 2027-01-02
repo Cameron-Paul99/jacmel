@@ -34,6 +34,9 @@ func TestCreateUser(t *testing.T) {
 	if created.PasswordHash != "" {
 		t.Fatal("response included password hash")
 	}
+	if bytes.Contains(rec.Body.Bytes(), []byte(`"permissions"`)) {
+		t.Fatal("signup response included empty permissions")
+	}
 	if bytes.Contains(rec.Body.Bytes(), []byte("correct-horse")) {
 		t.Fatal("response included password")
 	}

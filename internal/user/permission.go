@@ -14,9 +14,9 @@ const (
 
 // Permissions is the device permission state saved for a user.
 type Permissions struct {
-	Camera        Permission `bson:"camera,omitempty" json:"camera,omitempty"`
-	Audio         Permission `bson:"audio,omitempty" json:"audio,omitempty"`
-	Notifications Permission `bson:"notifications,omitempty" json:"notifications,omitempty"`
+	Camera        Permission `bson:"camera,omitempty" json:"camera,omitzero"`
+	Audio         Permission `bson:"audio,omitempty" json:"audio,omitzero"`
+	Notifications Permission `bson:"notifications,omitempty" json:"notifications,omitzero"`
 }
 
 // Permission is one saved device permission request.

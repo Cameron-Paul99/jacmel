@@ -38,7 +38,7 @@ type User struct {
 	PrivateEmail  bool        `bson:"private_email,omitempty" json:"private_email,omitempty"`
 	GoogleSubject string      `bson:"google_subject,omitempty" json:"-"`
 	AppleSubject  string      `bson:"apple_subject,omitempty" json:"-"`
-	Permissions   Permissions `bson:"permissions,omitempty" json:"permissions,omitempty"`
+	Permissions   Permissions `bson:"permissions,omitempty" json:"permissions,omitzero"`
 	Provider      string      `bson:"-" json:"provider,omitempty"`
 	Subject       string      `bson:"-" json:"subject,omitempty"`
 	CreatedAt     time.Time   `bson:"created_at" json:"created_at"`
