@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	corsAllowMethods = "GET, POST, OPTIONS"
+	corsAllowMethods = "GET, POST, PUT, DELETE, OPTIONS"
 	corsAllowHeaders = "Accept, Content-Type, Authorization"
 	corsMaxAge       = "600"
 )

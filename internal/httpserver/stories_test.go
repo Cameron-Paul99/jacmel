@@ -23,6 +23,14 @@ func (s stubProber) DurationMS(context.Context, string) (int64, error) {
 	return s.durationMS, s.err
 }
 
+type changingProber struct {
+	durationMS *int64
+}
+
+func (p changingProber) DurationMS(context.Context, string) (int64, error) {
+	return *p.durationMS, nil
+}
+
 func TestCreateStoryContent(t *testing.T) {
 	users := &user.MemoryStore{}
 	stories := &story.MemoryLibrary{}
@@ -160,6 +168,106 @@ func TestStoryProbeUnavailable(t *testing.T) {
 	uploadVideo(t, engine, tale.ID, creator.ID, http.StatusServiceUnavailable)
 }
 
+func TestEditStoryContent(t *testing.T) {
+	users := &user.MemoryStore{}
+	stories := &story.MemoryLibrary{}
+	creator := createStoryUser(t, users, "editor")
+	other := createStoryUser(t, users, "visitor")
+	durationMS := int64(2000)
+	engine := New(nil, nil, nil, nil, users, stories, changingProber{durationMS: &durationMS})
+
+	created := postStoryJSON(t, engine, "/stories", map[string]any{
+		"creator_id": creator.ID,
+		"title":      "Edit me",
+		"standalone": true,
+	}, http.StatusCreated)
+	var tale story.Story
+	decodeStoryJSON(t, created, &tale)
+
+	uploadVideo(t, engine, tale.ID, creator.ID, http.StatusCreated)
+	uploadVideo(t, engine, tale.ID, creator.ID, http.StatusCreated)
+	uploadVideo(t, engine, tale.ID, creator.ID, http.StatusCreated)
+	reloaded := getStoryJSON(t, engine, "/stories/"+tale.ID, http.StatusOK)
+	decodeStoryJSON(t, reloaded, &tale)
+	if len(tale.Videos) != 3 || tale.DurationMS != 6000 {
+		t.Fatalf("reloaded story = %+v", tale)
+	}
+
+	played := getStoryBytes(t, engine, "/stories/"+tale.ID+"/videos/"+tale.Videos[0].ID, http.StatusOK)
+	if string(played) != "fake-video" {
+		t.Fatalf("played video = %q", played)
+	}
+	getStoryBytes(t, engine, "/stories/"+tale.ID+"/videos/missing", http.StatusNotFound)
+	getStoryJSON(t, engine, "/stories/missing", http.StatusNotFound)
+
+	choiceBody := postStoryJSON(t, engine, "/stories/"+tale.ID+"/choices", map[string]any{
+		"creator_id": creator.ID,
+		"video_id":   tale.Videos[0].ID,
+		"at_ms":      1200,
+		"kind":       "choice",
+		"prompt":     "Which pier?",
+		"options": []map[string]any{
+			{"label": "Left", "next_video_id": tale.Videos[1].ID},
+			{"label": "Right", "next_video_id": tale.Videos[2].ID},
+		},
+	}, http.StatusCreated)
+	decodeStoryJSON(t, choiceBody, &tale)
+
+	updatedChoice := putStoryJSON(t, engine, "/stories/"+tale.ID+"/choices/"+tale.Choices[0].ID, map[string]any{
+		"creator_id": creator.ID,
+		"video_id":   tale.Videos[0].ID,
+		"at_ms":      800,
+		"kind":       "quick_time",
+		"prompt":     "Catch the rope",
+		"window_ms":  400,
+		"options": []map[string]any{
+			{"label": "Catch", "next_video_id": tale.Videos[1].ID},
+			{"label": "Missed", "next_video_id": tale.Videos[2].ID, "miss": true},
+		},
+	}, http.StatusOK)
+	decodeStoryJSON(t, updatedChoice, &tale)
+	if tale.Choices[0].Kind != "quick_time" || tale.Choices[0].AtMS != 800 || !tale.Choices[0].Options[1].Miss {
+		t.Fatalf("updated choice = %+v", tale.Choices[0])
+	}
+
+	putStoryJSON(t, engine, "/stories/"+tale.ID+"/choices/"+tale.Choices[0].ID, map[string]any{
+		"creator_id": other.ID,
+		"video_id":   tale.Videos[0].ID,
+		"at_ms":      800,
+		"kind":       "choice",
+		"options": []map[string]any{
+			{"label": "Left", "next_video_id": tale.Videos[1].ID},
+			{"label": "Right", "next_video_id": tale.Videos[2].ID},
+		},
+	}, http.StatusForbidden)
+
+	durationMS = 1000
+	replaceVideo(t, engine, tale.ID, tale.Videos[0].ID, creator.ID, http.StatusBadRequest)
+	durationMS = 2000
+	replaced := replaceVideo(t, engine, tale.ID, tale.Videos[0].ID, creator.ID, http.StatusOK)
+	decodeStoryJSON(t, replaced, &tale)
+	if tale.DurationMS != 6000 || tale.Videos[0].DurationMS != 2000 {
+		t.Fatalf("replaced story = %+v", tale)
+	}
+	played = getStoryBytes(t, engine, "/stories/"+tale.ID+"/videos/"+tale.Videos[0].ID, http.StatusOK)
+	if string(played) != "replacement-video" {
+		t.Fatalf("replaced video = %q", played)
+	}
+
+	deleteVideo(t, engine, tale.ID, tale.Videos[1].ID, creator.ID, http.StatusConflict)
+	uploadVideo(t, engine, tale.ID, creator.ID, http.StatusCreated)
+	reloaded = getStoryJSON(t, engine, "/stories/"+tale.ID, http.StatusOK)
+	decodeStoryJSON(t, reloaded, &tale)
+	unusedID := tale.Videos[3].ID
+	deleted := deleteVideo(t, engine, tale.ID, unusedID, creator.ID, http.StatusOK)
+	decodeStoryJSON(t, deleted, &tale)
+	if len(tale.Videos) != 3 || tale.DurationMS != 6000 {
+		t.Fatalf("after delete = %+v", tale)
+	}
+	getStoryBytes(t, engine, "/stories/"+tale.ID+"/videos/"+unusedID, http.StatusNotFound)
+	deleteVideo(t, engine, tale.ID, tale.Videos[2].ID, other.ID, http.StatusForbidden)
+}
+
 func createStoryUser(t *testing.T, users *user.MemoryStore, username string) user.User {
 	t.Helper()
 	account, err := user.New(user.Signup{
@@ -196,6 +304,16 @@ func postStoryJSON(t *testing.T, engine http.Handler, path string, payload map[s
 
 func uploadVideo(t *testing.T, engine http.Handler, storyID, creatorID string, want int) []byte {
 	t.Helper()
+	return sendVideo(t, engine, http.MethodPost, "/stories/"+storyID+"/videos", creatorID, "fake-video", want)
+}
+
+func replaceVideo(t *testing.T, engine http.Handler, storyID, videoID, creatorID string, want int) []byte {
+	t.Helper()
+	return sendVideo(t, engine, http.MethodPut, "/stories/"+storyID+"/videos/"+videoID, creatorID, "replacement-video", want)
+}
+
+func sendVideo(t *testing.T, engine http.Handler, method, path, creatorID, contents string, want int) []byte {
+	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	if err := writer.WriteField("creator_id", creatorID); err != nil {
@@ -205,18 +323,62 @@ func uploadVideo(t *testing.T, engine http.Handler, storyID, creatorID string, w
 	if err != nil {
 		t.Fatalf("video field: %v", err)
 	}
-	if _, err := part.Write([]byte("fake-video")); err != nil {
+	if _, err := part.Write([]byte(contents)); err != nil {
 		t.Fatalf("write video: %v", err)
 	}
 	if err := writer.Close(); err != nil {
 		t.Fatalf("close multipart: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/stories/"+storyID+"/videos", &body)
+	req := httptest.NewRequest(method, path, &body)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, req)
 	if rec.Code != want {
-		t.Fatalf("upload status = %d, body = %s, want %d", rec.Code, rec.Body.String(), want)
+		t.Fatalf("%s status = %d, body = %s, want %d", path, rec.Code, rec.Body.String(), want)
+	}
+	return rec.Body.Bytes()
+}
+
+func putStoryJSON(t *testing.T, engine http.Handler, path string, payload map[string]any, want int) []byte {
+	t.Helper()
+	body, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPut, path, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	if rec.Code != want {
+		t.Fatalf("%s status = %d, body = %s, want %d", path, rec.Code, rec.Body.String(), want)
+	}
+	return rec.Body.Bytes()
+}
+
+func getStoryJSON(t *testing.T, engine http.Handler, path string, want int) []byte {
+	t.Helper()
+	return getStoryBytes(t, engine, path, want)
+}
+
+func getStoryBytes(t *testing.T, engine http.Handler, path string, want int) []byte {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	if rec.Code != want {
+		t.Fatalf("%s status = %d, body = %s, want %d", path, rec.Code, rec.Body.String(), want)
+	}
+	return rec.Body.Bytes()
+}
+
+func deleteVideo(t *testing.T, engine http.Handler, storyID, videoID, creatorID string, want int) []byte {
+	t.Helper()
+	path := "/stories/" + storyID + "/videos/" + videoID + "?creator_id=" + creatorID
+	req := httptest.NewRequest(http.MethodDelete, path, nil)
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	if rec.Code != want {
+		t.Fatalf("%s status = %d, body = %s, want %d", path, rec.Code, rec.Body.String(), want)
 	}
 	return rec.Body.Bytes()
 }

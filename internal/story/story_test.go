@@ -89,6 +89,35 @@ func TestNormalizeChoiceAndQuickTime(t *testing.T) {
 	}
 }
 
+func TestVideoInUseAndChoicesFit(t *testing.T) {
+	tale := Story{
+		Videos: []Video{
+			{ID: "v1", DurationMS: 2000},
+			{ID: "v2", DurationMS: 2000},
+			{ID: "v3", DurationMS: 2000},
+		},
+		Choices: []Choice{{
+			VideoID: "v1",
+			AtMS:    1500,
+			Kind:    "choice",
+			Options: []Option{
+				{Label: "Yes", NextVideoID: "v2"},
+				{Label: "No", NextVideoID: "v3"},
+			},
+		}},
+	}
+	if !videoInUse(tale, "v1") || !videoInUse(tale, "v2") || videoInUse(tale, "unused") {
+		t.Fatal("expected choices to mark the videos they use")
+	}
+	if err := choicesFit(tale); err != nil {
+		t.Fatalf("choices fit: %v", err)
+	}
+	tale.Videos[0].DurationMS = 1000
+	if err := choicesFit(tale); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("short replacement error = %v", err)
+	}
+}
+
 func TestDurationExceededAvoidsOverflow(t *testing.T) {
 	if !DurationExceeded(1000, math.MaxInt64) {
 		t.Fatal("expected an overflowing duration to exceed the limit")
