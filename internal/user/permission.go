@@ -9,6 +9,7 @@ const (
 	PermissionCamera        = "camera"
 	PermissionAudio         = "audio"
 	PermissionNotifications = "notifications"
+	PermissionLocation      = "location"
 	PermissionRequested     = "requested"
 )
 
@@ -17,6 +18,7 @@ type Permissions struct {
 	Camera        Permission `bson:"camera,omitempty" json:"camera,omitzero"`
 	Audio         Permission `bson:"audio,omitempty" json:"audio,omitzero"`
 	Notifications Permission `bson:"notifications,omitempty" json:"notifications,omitzero"`
+	Location      Permission `bson:"location,omitempty" json:"location,omitzero"`
 }
 
 // Permission is one saved device permission request.
@@ -28,7 +30,7 @@ type Permission struct {
 // ValidPermission reports whether name is a device permission the app can request.
 func ValidPermission(name string) bool {
 	switch name {
-	case PermissionCamera, PermissionAudio, PermissionNotifications:
+	case PermissionCamera, PermissionAudio, PermissionNotifications, PermissionLocation:
 		return true
 	default:
 		return false
@@ -48,6 +50,8 @@ func (u *User) RequestPermission(name string, now time.Time) error {
 		u.Permissions.Audio = record
 	case PermissionNotifications:
 		u.Permissions.Notifications = record
+	case PermissionLocation:
+		u.Permissions.Location = record
 	}
 	u.UpdatedAt = now.UTC()
 	return nil
@@ -62,6 +66,8 @@ func PermissionPrompt(name string) string {
 		return "Allow jacmel to use your microphone."
 	case PermissionNotifications:
 		return "Allow jacmel to send you notifications."
+	case PermissionLocation:
+		return "Allow jacmel to use your location."
 	default:
 		return ""
 	}

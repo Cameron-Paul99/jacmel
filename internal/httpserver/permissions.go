@@ -26,6 +26,7 @@ func registerPermissionRoutes(r *gin.Engine, users user.Accounts) {
 	r.POST("/permissions/camera", askPermission(users, user.PermissionCamera))
 	r.POST("/permissions/audio", askPermission(users, user.PermissionAudio))
 	r.POST("/permissions/notifications", askPermission(users, user.PermissionNotifications))
+	r.POST("/permissions/location", askPermission(users, user.PermissionLocation))
 }
 
 func askPermission(users user.Accounts, name string) gin.HandlerFunc {

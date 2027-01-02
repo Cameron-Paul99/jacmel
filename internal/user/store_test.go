@@ -197,14 +197,21 @@ func TestMongoStoreRequestsPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("audio permission: %v", err)
 	}
+	location, err := store.RequestPermission(ctx, created.ID, PermissionLocation, now.Add(2*time.Minute))
+	if err != nil {
+		t.Fatalf("location permission: %v", err)
+	}
 	if camera.Permissions.Camera.Status != PermissionRequested {
 		t.Fatalf("camera permission = %+v", camera.Permissions)
 	}
 	if audio.Permissions.Camera.Status != PermissionRequested || audio.Permissions.Audio.Status != PermissionRequested {
 		t.Fatalf("saved permissions = %+v", audio.Permissions)
 	}
-	if audio.Permissions.Notifications.Status != "" || audio.Username != "ada_lovelace" {
-		t.Fatalf("permission request changed other fields: %+v", audio)
+	if location.Permissions.Camera.Status != PermissionRequested || location.Permissions.Audio.Status != PermissionRequested || location.Permissions.Location.Status != PermissionRequested {
+		t.Fatalf("location permission = %+v", location.Permissions)
+	}
+	if location.Permissions.Notifications.Status != "" || location.Username != "ada_lovelace" {
+		t.Fatalf("permission request changed other fields: %+v", location)
 	}
 
 	if _, err := store.RequestPermission(ctx, "missing", PermissionNotifications, now); !errors.Is(err, ErrNotFound) {

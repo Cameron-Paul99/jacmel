@@ -22,6 +22,7 @@ func TestAskDevicePermissions(t *testing.T) {
 		{"/permissions/camera", user.PermissionCamera, "Allow jacmel to use your camera."},
 		{"/permissions/audio", user.PermissionAudio, "Allow jacmel to use your microphone."},
 		{"/permissions/notifications", user.PermissionNotifications, "Allow jacmel to send you notifications."},
+		{"/permissions/location", user.PermissionLocation, "Allow jacmel to use your location."},
 	}
 	for _, tc := range cases {
 		body, err := json.Marshal(map[string]string{"id": created.ID})
@@ -39,10 +40,10 @@ func TestAskDevicePermissions(t *testing.T) {
 		t.Fatalf("stored users = %d", len(saved))
 	}
 	got := saved[0].Permissions
-	if got.Camera.Status != user.PermissionRequested || got.Audio.Status != user.PermissionRequested || got.Notifications.Status != user.PermissionRequested {
+	if got.Camera.Status != user.PermissionRequested || got.Audio.Status != user.PermissionRequested || got.Notifications.Status != user.PermissionRequested || got.Location.Status != user.PermissionRequested {
 		t.Fatalf("saved permissions = %+v", got)
 	}
-	if got.Camera.RequestedAt.IsZero() || got.Audio.RequestedAt.IsZero() || got.Notifications.RequestedAt.IsZero() {
+	if got.Camera.RequestedAt.IsZero() || got.Audio.RequestedAt.IsZero() || got.Notifications.RequestedAt.IsZero() || got.Location.RequestedAt.IsZero() {
 		t.Fatalf("permission request times were not saved: %+v", got)
 	}
 }
@@ -62,8 +63,8 @@ func TestAskPermissionKeepsOtherPermissions(t *testing.T) {
 	if got.Camera.Status != user.PermissionRequested || got.Audio.Status != user.PermissionRequested {
 		t.Fatalf("saved permissions = %+v", got)
 	}
-	if got.Notifications.Status != "" {
-		t.Fatalf("notifications permission was set: %+v", got.Notifications)
+	if got.Notifications.Status != "" || got.Location.Status != "" {
+		t.Fatalf("unset permissions were changed: %+v", got)
 	}
 }
 
