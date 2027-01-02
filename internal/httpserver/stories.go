@@ -61,10 +61,11 @@ func createAdventure(users user.Accounts, stories story.Library) gin.HandlerFunc
 			writeBindError(c, err, "creator_id and title are required")
 			return
 		}
-		if _, ok := requireCreator(c, users, input.CreatorID); !ok {
+		account, ok := requireCreator(c, users, input.CreatorID)
+		if !ok {
 			return
 		}
-		adventure, err := story.NewAdventure(input.CreatorID, input.Title, time.Now())
+		adventure, err := story.NewAdventure(account.ID, input.Title, time.Now())
 		if err != nil {
 			writeStoryError(c, err)
 			return
@@ -89,10 +90,11 @@ func createStory(users user.Accounts, stories story.Library) gin.HandlerFunc {
 			writeBindError(c, err, "creator_id and title are required")
 			return
 		}
-		if _, ok := requireCreator(c, users, input.CreatorID); !ok {
+		account, ok := requireCreator(c, users, input.CreatorID)
+		if !ok {
 			return
 		}
-		createdStory, err := story.NewStory(input.CreatorID, input.Title, input.Standalone, input.AdventureID, input.PreviousStoryID, time.Now())
+		createdStory, err := story.NewStory(account.ID, input.Title, input.Standalone, input.AdventureID, input.PreviousStoryID, time.Now())
 		if err != nil {
 			writeStoryError(c, err)
 			return
@@ -131,8 +133,8 @@ func addStoryVideo(users user.Accounts, stories story.Library, prober story.Prob
 			return
 		}
 
-		creatorID := strings.TrimSpace(c.PostForm("creator_id"))
-		if _, ok := requireCreator(c, users, creatorID); !ok {
+		account, ok := requireCreator(c, users, c.PostForm("creator_id"))
+		if !ok {
 			return
 		}
 		existing, found, err := stories.FindStory(c.Request.Context(), c.Param("id"))
@@ -144,7 +146,7 @@ func addStoryVideo(users user.Accounts, stories story.Library, prober story.Prob
 			c.JSON(http.StatusNotFound, gin.H{"error": story.ErrNotFound.Error()})
 			return
 		}
-		if existing.CreatorID != creatorID {
+		if !strings.EqualFold(existing.CreatorID, account.ID) {
 			writeStoryError(c, story.ErrForbidden)
 			return
 		}
@@ -195,7 +197,7 @@ func addStoryVideo(users user.Accounts, stories story.Library, prober story.Prob
 			writeStoryError(c, err)
 			return
 		}
-		if existing.DurationMS+durationMS > story.MaxStoryDurationMS {
+		if story.DurationExceeded(existing.DurationMS, durationMS) {
 			writeStoryError(c, story.ErrTooLong)
 			return
 		}
@@ -232,7 +234,8 @@ func addStoryChoice(users user.Accounts, stories story.Library) gin.HandlerFunc 
 			writeBindError(c, err, "creator_id, video_id, at_ms, kind, and options are required")
 			return
 		}
-		if _, ok := requireCreator(c, users, input.CreatorID); !ok {
+		account, ok := requireCreator(c, users, input.CreatorID)
+		if !ok {
 			return
 		}
 		existing, found, err := stories.FindStory(c.Request.Context(), c.Param("id"))
@@ -244,7 +247,7 @@ func addStoryChoice(users user.Accounts, stories story.Library) gin.HandlerFunc 
 			c.JSON(http.StatusNotFound, gin.H{"error": story.ErrNotFound.Error()})
 			return
 		}
-		if existing.CreatorID != strings.TrimSpace(input.CreatorID) {
+		if !strings.EqualFold(existing.CreatorID, account.ID) {
 			writeStoryError(c, story.ErrForbidden)
 			return
 		}
@@ -306,8 +309,10 @@ func writeStoryError(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 	case errors.Is(err, story.ErrForbidden):
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
-	case errors.Is(err, story.ErrConflict):
+	case errors.Is(err, story.ErrConflict), errors.Is(err, story.ErrBusy):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, story.ErrProbeUnavailable):
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not save story"})
 	}

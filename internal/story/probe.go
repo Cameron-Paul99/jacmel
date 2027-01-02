@@ -2,10 +2,12 @@ package story
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"os/exec"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -17,23 +19,60 @@ type Prober interface {
 // FFprobe reads duration with the ffprobe command.
 type FFprobe struct{}
 
+type probeOutput struct {
+	Streams []struct {
+		CodecType string `json:"codec_type"`
+	} `json:"streams"`
+	Format struct {
+		Duration string `json:"duration"`
+	} `json:"format"`
+}
+
 // DurationMS returns the video duration in milliseconds.
 func (FFprobe) DurationMS(ctx context.Context, path string) (int64, error) {
 	cmd := exec.CommandContext(ctx, "ffprobe",
 		"-v", "error",
 		"-show_entries", "format=duration",
-		"-of", "default=noprint_wrappers=1:nokey=1",
+		"-show_entries", "stream=codec_type",
+		"-of", "json",
 		path,
 	)
 	out, err := cmd.Output()
 	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, exec.ErrNotFound) {
+			return 0, ErrProbeUnavailable
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return 0, fmt.Errorf("%w: video duration could not be read", ErrInvalid)
+		}
+		return 0, ErrProbeUnavailable
+	}
+
+	var probed probeOutput
+	if err := json.Unmarshal(out, &probed); err != nil {
 		return 0, fmt.Errorf("%w: video duration could not be read", ErrInvalid)
 	}
-	seconds, err := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
-	if err != nil || seconds <= 0 {
+	hasVideo := false
+	for _, stream := range probed.Streams {
+		if stream.CodecType == "video" {
+			hasVideo = true
+			break
+		}
+	}
+	if !hasVideo {
+		return 0, fmt.Errorf("%w: file does not contain a video stream", ErrInvalid)
+	}
+
+	seconds, err := strconv.ParseFloat(probed.Format.Duration, 64)
+	if err != nil || math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds <= 0 {
 		return 0, fmt.Errorf("%w: video duration could not be read", ErrInvalid)
 	}
-	ms := int64(seconds*1000 + 0.5)
+	millis := seconds * 1000
+	if millis > float64(math.MaxInt64) {
+		return 0, fmt.Errorf("%w: video duration could not be read", ErrInvalid)
+	}
+	ms := int64(millis + 0.5)
 	if ms <= 0 {
 		return 0, fmt.Errorf("%w: video duration could not be read", ErrInvalid)
 	}

@@ -17,11 +17,13 @@ const (
 )
 
 var (
-	ErrInvalid   = errors.New("invalid story")
-	ErrNotFound  = errors.New("story not found")
-	ErrForbidden = errors.New("story belongs to another creator")
-	ErrConflict  = errors.New("story cannot be continued")
-	ErrTooLong   = errors.New("story videos exceed 5 minutes")
+	ErrInvalid          = errors.New("invalid story")
+	ErrNotFound         = errors.New("story not found")
+	ErrForbidden        = errors.New("story belongs to another creator")
+	ErrConflict         = errors.New("story cannot be continued")
+	ErrBusy             = errors.New("story was updated by another request")
+	ErrTooLong          = errors.New("story videos exceed 5 minutes")
+	ErrProbeUnavailable = errors.New("video probing is unavailable")
 )
 
 // Adventure groups stories that continue one another.
@@ -44,6 +46,7 @@ type Story struct {
 	Videos          []Video   `bson:"videos" json:"videos"`
 	Choices         []Choice  `bson:"choices" json:"choices"`
 	DurationMS      int64     `bson:"duration_ms" json:"duration_ms"`
+	Version         int64     `bson:"version" json:"-"`
 	CreatedAt       time.Time `bson:"created_at" json:"created_at"`
 	UpdatedAt       time.Time `bson:"updated_at" json:"updated_at"`
 }
@@ -120,9 +123,19 @@ func NewStory(creatorID, title string, standalone bool, adventureID, previousSto
 		PreviousStoryID: previousStoryID,
 		Videos:          []Video{},
 		Choices:         []Choice{},
+		Version:         1,
 		CreatedAt:       created,
 		UpdatedAt:       created,
 	}, nil
+}
+
+// DurationExceeded reports whether adding a video would pass the story limit.
+// The comparison avoids int64 overflow.
+func DurationExceeded(current, added int64) bool {
+	if added <= 0 || added > MaxStoryDurationMS || current < 0 || current > MaxStoryDurationMS {
+		return true
+	}
+	return current > MaxStoryDurationMS-added
 }
 
 // NormalizeChoice checks a decision against the story videos.
@@ -145,7 +158,7 @@ func NormalizeChoice(input Choice, videos []Video) (Choice, error) {
 	}
 	if input.Kind == "choice" {
 		input.WindowMS = 0
-	} else if input.WindowMS <= 0 || input.AtMS+input.WindowMS > video.DurationMS {
+	} else if input.WindowMS <= 0 || input.WindowMS > video.DurationMS-input.AtMS {
 		return Choice{}, fmt.Errorf("%w: window_ms must fit within the video", ErrInvalid)
 	}
 	if len(input.Options) < 2 {

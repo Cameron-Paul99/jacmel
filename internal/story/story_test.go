@@ -2,6 +2,7 @@ package story
 
 import (
 	"errors"
+	"math"
 	"testing"
 	"time"
 )
@@ -72,5 +73,30 @@ func TestNormalizeChoiceAndQuickTime(t *testing.T) {
 		},
 	}, videos); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("quick time without miss error = %v", err)
+	}
+
+	if _, err := NormalizeChoice(Choice{
+		VideoID:  "v1",
+		AtMS:     2000,
+		Kind:     "quick_time",
+		WindowMS: math.MaxInt64,
+		Options: []Option{
+			{Label: "Jump", NextVideoID: "v2"},
+			{Label: "Miss", NextVideoID: "v3", Miss: true},
+		},
+	}, videos); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("overflowing window error = %v", err)
+	}
+}
+
+func TestDurationExceededAvoidsOverflow(t *testing.T) {
+	if !DurationExceeded(1000, math.MaxInt64) {
+		t.Fatal("expected an overflowing duration to exceed the limit")
+	}
+	if DurationExceeded(2000, 2000) {
+		t.Fatal("two short videos should fit")
+	}
+	if !DurationExceeded(180000, 180000) {
+		t.Fatal("expected combined duration over 5 minutes")
 	}
 }

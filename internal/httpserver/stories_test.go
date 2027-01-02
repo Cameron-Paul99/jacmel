@@ -144,6 +144,22 @@ func TestStoryDurationLimit(t *testing.T) {
 	uploadVideo(t, engine, tale.ID, creator.ID, http.StatusBadRequest)
 }
 
+func TestStoryProbeUnavailable(t *testing.T) {
+	users := &user.MemoryStore{}
+	stories := &story.MemoryLibrary{}
+	creator := createStoryUser(t, users, "probe")
+	engine := New(nil, nil, nil, nil, users, stories, stubProber{err: story.ErrProbeUnavailable})
+
+	created := postStoryJSON(t, engine, "/stories", map[string]any{
+		"creator_id": creator.ID,
+		"title":      "Probe",
+		"standalone": true,
+	}, http.StatusCreated)
+	var tale story.Story
+	decodeStoryJSON(t, created, &tale)
+	uploadVideo(t, engine, tale.ID, creator.ID, http.StatusServiceUnavailable)
+}
+
 func createStoryUser(t *testing.T, users *user.MemoryStore, username string) user.User {
 	t.Helper()
 	account, err := user.New(user.Signup{

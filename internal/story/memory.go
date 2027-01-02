@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -33,7 +34,8 @@ func (s *MemoryLibrary) FindAdventure(_ context.Context, id string) (Adventure, 
 
 // CreateStory stores a story after checking its adventure link.
 func (s *MemoryLibrary) CreateStory(ctx context.Context, story Story) (Story, error) {
-	if err := s.checkContinuation(ctx, story); err != nil {
+	story, err := s.checkContinuation(ctx, story)
+	if err != nil {
 		return Story{}, err
 	}
 	for _, existing := range s.stories {
@@ -42,6 +44,9 @@ func (s *MemoryLibrary) CreateStory(ctx context.Context, story Story) (Story, er
 		}
 	}
 	story.ID = s.id()
+	if story.Version == 0 {
+		story.Version = 1
+	}
 	s.stories = append(s.stories, story)
 	return story, nil
 }
@@ -66,7 +71,7 @@ func (s *MemoryLibrary) AddVideo(_ context.Context, storyID string, video Video,
 		return Story{}, ErrNotFound
 	}
 	story := s.stories[index]
-	if story.DurationMS+video.DurationMS > MaxStoryDurationMS {
+	if DurationExceeded(story.DurationMS, video.DurationMS) {
 		return Story{}, ErrTooLong
 	}
 	video.ID = s.id()
@@ -101,34 +106,36 @@ func (s *MemoryLibrary) AddChoice(_ context.Context, storyID string, choice Choi
 	return story, nil
 }
 
-func (s *MemoryLibrary) checkContinuation(ctx context.Context, story Story) error {
+func (s *MemoryLibrary) checkContinuation(ctx context.Context, story Story) (Story, error) {
 	if story.Standalone {
-		return nil
+		return story, nil
 	}
 	adventure, found, err := s.FindAdventure(ctx, story.AdventureID)
 	if err != nil {
-		return err
+		return Story{}, err
 	}
 	if !found {
-		return fmt.Errorf("%w: adventure not found", ErrInvalid)
+		return Story{}, fmt.Errorf("%w: adventure not found", ErrInvalid)
 	}
-	if adventure.CreatorID != story.CreatorID {
-		return ErrForbidden
+	if !strings.EqualFold(adventure.CreatorID, story.CreatorID) {
+		return Story{}, ErrForbidden
 	}
+	story.AdventureID = adventure.ID
 	if story.PreviousStoryID == "" {
-		return nil
+		return story, nil
 	}
 	previous, found, err := s.FindStory(ctx, story.PreviousStoryID)
 	if err != nil {
-		return err
+		return Story{}, err
 	}
 	if !found || previous.Standalone || previous.AdventureID != story.AdventureID {
-		return fmt.Errorf("%w: previous story is not in this adventure", ErrInvalid)
+		return Story{}, fmt.Errorf("%w: previous story is not in this adventure", ErrInvalid)
 	}
-	if previous.CreatorID != story.CreatorID {
-		return ErrForbidden
+	if !strings.EqualFold(previous.CreatorID, story.CreatorID) {
+		return Story{}, ErrForbidden
 	}
-	return nil
+	story.PreviousStoryID = previous.ID
+	return story, nil
 }
 
 func (s *MemoryLibrary) storyIndex(id string) int {

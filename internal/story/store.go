@@ -23,6 +23,8 @@ type Library interface {
 	AddChoice(ctx context.Context, storyID string, choice Choice, now time.Time) (Story, error)
 }
 
+const updateAttempts = 8
+
 // Store saves stories in MongoDB and video files in GridFS.
 type Store struct {
 	adventures *mongo.Collection
@@ -83,8 +85,12 @@ func (s *Store) FindAdventure(ctx context.Context, id string) (Adventure, bool, 
 
 // CreateStory inserts a story after checking its adventure link.
 func (s *Store) CreateStory(ctx context.Context, story Story) (Story, error) {
-	if err := s.checkContinuation(ctx, story); err != nil {
+	story, err := s.checkContinuation(ctx, story)
+	if err != nil {
 		return Story{}, err
+	}
+	if story.Version == 0 {
+		story.Version = 1
 	}
 	result, err := s.stories.InsertOne(ctx, story)
 	if mongo.IsDuplicateKeyError(err) {
@@ -119,15 +125,13 @@ func (s *Store) FindStory(ctx context.Context, id string) (Story, bool, error) {
 
 // AddVideo stores a video file and attaches it to the story.
 func (s *Store) AddVideo(ctx context.Context, storyID string, video Video, file io.Reader, start bool, now time.Time) (Story, error) {
-	story, found, err := s.FindStory(ctx, storyID)
-	if err != nil {
-		return Story{}, err
-	}
-	if !found {
-		return Story{}, ErrNotFound
-	}
-	if story.DurationMS+video.DurationMS > MaxStoryDurationMS {
+	if DurationExceeded(0, video.DurationMS) {
 		return Story{}, ErrTooLong
+	}
+	if _, found, err := s.FindStory(ctx, storyID); err != nil {
+		return Story{}, err
+	} else if !found {
+		return Story{}, ErrNotFound
 	}
 
 	stream, err := s.files.OpenUploadStream(ctx, video.Filename)
@@ -146,86 +150,139 @@ func (s *Store) AddVideo(ctx context.Context, storyID string, video Video, file 
 	}
 	video.ID = bson.NewObjectID().Hex()
 
-	story.Videos = append(story.Videos, video)
-	story.DurationMS += video.DurationMS
-	if story.StartVideoID == "" || start {
-		story.StartVideoID = video.ID
-	}
-	story.UpdatedAt = now.UTC()
-	if err := s.replaceStory(ctx, story); err != nil {
-		if id, parseErr := bson.ObjectIDFromHex(video.FileID); parseErr == nil {
-			_ = s.files.Delete(ctx, id)
-		}
+	updated, err := s.attachVideo(ctx, storyID, video, start, now)
+	if err != nil {
+		s.deleteFile(ctx, video.FileID)
 		return Story{}, err
 	}
-	return story, nil
+	return updated, nil
+}
+
+func (s *Store) attachVideo(ctx context.Context, storyID string, video Video, start bool, now time.Time) (Story, error) {
+	for attempt := 0; attempt < updateAttempts; attempt++ {
+		story, found, err := s.FindStory(ctx, storyID)
+		if err != nil {
+			return Story{}, err
+		}
+		if !found {
+			return Story{}, ErrNotFound
+		}
+		if DurationExceeded(story.DurationMS, video.DurationMS) {
+			return Story{}, ErrTooLong
+		}
+		expected := story.Version
+		story.Videos = append(story.Videos, video)
+		story.DurationMS += video.DurationMS
+		if story.StartVideoID == "" || start {
+			story.StartVideoID = video.ID
+		}
+		story.Version = expected + 1
+		story.UpdatedAt = now.UTC()
+		matched, err := s.replaceStory(ctx, story, expected)
+		if err != nil {
+			return Story{}, err
+		}
+		if matched {
+			return story, nil
+		}
+	}
+	return Story{}, ErrBusy
 }
 
 // AddChoice attaches a decision to a story.
 func (s *Store) AddChoice(ctx context.Context, storyID string, choice Choice, now time.Time) (Story, error) {
-	story, found, err := s.FindStory(ctx, storyID)
-	if err != nil {
-		return Story{}, err
+	for attempt := 0; attempt < updateAttempts; attempt++ {
+		story, found, err := s.FindStory(ctx, storyID)
+		if err != nil {
+			return Story{}, err
+		}
+		if !found {
+			return Story{}, ErrNotFound
+		}
+		normalized, err := NormalizeChoice(choice, story.Videos)
+		if err != nil {
+			return Story{}, err
+		}
+		normalized.ID = bson.NewObjectID().Hex()
+		for i := range normalized.Options {
+			normalized.Options[i].ID = bson.NewObjectID().Hex()
+		}
+		expected := story.Version
+		story.Choices = append(story.Choices, normalized)
+		story.Version = expected + 1
+		story.UpdatedAt = now.UTC()
+		matched, err := s.replaceStory(ctx, story, expected)
+		if err != nil {
+			return Story{}, err
+		}
+		if matched {
+			return story, nil
+		}
 	}
-	if !found {
-		return Story{}, ErrNotFound
-	}
-	choice, err = NormalizeChoice(choice, story.Videos)
-	if err != nil {
-		return Story{}, err
-	}
-	choice.ID = bson.NewObjectID().Hex()
-	for i := range choice.Options {
-		choice.Options[i].ID = bson.NewObjectID().Hex()
-	}
-	story.Choices = append(story.Choices, choice)
-	story.UpdatedAt = now.UTC()
-	if err := s.replaceStory(ctx, story); err != nil {
-		return Story{}, err
-	}
-	return story, nil
+	return Story{}, ErrBusy
 }
 
-func (s *Store) checkContinuation(ctx context.Context, story Story) error {
+func (s *Store) checkContinuation(ctx context.Context, story Story) (Story, error) {
 	if story.Standalone {
-		return nil
+		return story, nil
 	}
 	adventure, found, err := s.FindAdventure(ctx, story.AdventureID)
 	if err != nil {
-		return err
+		return Story{}, err
 	}
 	if !found {
-		return fmt.Errorf("%w: adventure not found", ErrInvalid)
+		return Story{}, fmt.Errorf("%w: adventure not found", ErrInvalid)
 	}
-	if adventure.CreatorID != story.CreatorID {
-		return ErrForbidden
+	if !sameCreator(adventure.CreatorID, story.CreatorID) {
+		return Story{}, ErrForbidden
 	}
+	story.AdventureID = adventure.ID
 	if story.PreviousStoryID == "" {
-		return nil
+		return story, nil
 	}
 	previous, found, err := s.FindStory(ctx, story.PreviousStoryID)
 	if err != nil {
-		return err
+		return Story{}, err
 	}
 	if !found || previous.Standalone || previous.AdventureID != story.AdventureID {
-		return fmt.Errorf("%w: previous story is not in this adventure", ErrInvalid)
+		return Story{}, fmt.Errorf("%w: previous story is not in this adventure", ErrInvalid)
 	}
-	if previous.CreatorID != story.CreatorID {
-		return ErrForbidden
+	if !sameCreator(previous.CreatorID, story.CreatorID) {
+		return Story{}, ErrForbidden
 	}
-	return nil
+	story.PreviousStoryID = previous.ID
+	return story, nil
 }
 
-func (s *Store) replaceStory(ctx context.Context, story Story) error {
+func (s *Store) replaceStory(ctx context.Context, story Story, expectedVersion int64) (bool, error) {
 	id, err := bson.ObjectIDFromHex(story.ID)
 	if err != nil {
-		return ErrNotFound
+		return false, ErrNotFound
 	}
-	_, err = s.stories.ReplaceOne(ctx, bson.M{"_id": id}, story)
+	filter := bson.M{"_id": id, "version": expectedVersion}
+	if expectedVersion == 0 {
+		filter = bson.M{"_id": id, "$or": []bson.M{
+			{"version": int64(0)},
+			{"version": bson.M{"$exists": false}},
+		}}
+	}
+	result, err := s.stories.ReplaceOne(ctx, filter, story)
 	if err != nil {
-		return fmt.Errorf("update story: %w", err)
+		return false, fmt.Errorf("update story: %w", err)
 	}
-	return nil
+	return result.MatchedCount == 1, nil
+}
+
+func (s *Store) deleteFile(ctx context.Context, fileID string) {
+	id, err := bson.ObjectIDFromHex(fileID)
+	if err != nil {
+		return
+	}
+	_ = s.files.Delete(ctx, id)
+}
+
+func sameCreator(stored, incoming string) bool {
+	return strings.EqualFold(strings.TrimSpace(stored), strings.TrimSpace(incoming))
 }
 
 func decodeAdventure(raw bson.Raw) (Adventure, error) {
