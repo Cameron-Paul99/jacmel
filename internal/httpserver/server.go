@@ -36,6 +36,7 @@ func New(logger *slog.Logger, login *auth.Service, corsOrigins []string, db Ping
 	r.GET("/", root)
 	registerAuthRoutes(r, login, users)
 	registerUserRoutes(r, users)
+	registerPermissionRoutes(r, users)
 
 	return r
 }

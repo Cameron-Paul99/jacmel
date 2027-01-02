@@ -24,24 +24,25 @@ var (
 
 // User is the stored account record. More profile fields can be added later.
 type User struct {
-	ID            string    `bson:"-" json:"id"`
-	Email         string    `bson:"email,omitempty" json:"email,omitempty"`
-	Username      string    `bson:"username,omitempty" json:"username,omitempty"`
-	PasswordHash  string    `bson:"password_hash,omitempty" json:"-"`
-	BirthDate     string    `bson:"birth_date,omitempty" json:"birth_date,omitempty"`
-	Name          string    `bson:"name,omitempty" json:"name,omitempty"`
-	GivenName     string    `bson:"given_name,omitempty" json:"given_name,omitempty"`
-	FamilyName    string    `bson:"family_name,omitempty" json:"family_name,omitempty"`
-	Picture       string    `bson:"picture,omitempty" json:"picture,omitempty"`
-	Locale        string    `bson:"locale,omitempty" json:"locale,omitempty"`
-	EmailVerified bool      `bson:"email_verified,omitempty" json:"email_verified,omitempty"`
-	PrivateEmail  bool      `bson:"private_email,omitempty" json:"private_email,omitempty"`
-	GoogleSubject string    `bson:"google_subject,omitempty" json:"-"`
-	AppleSubject  string    `bson:"apple_subject,omitempty" json:"-"`
-	Provider      string    `bson:"-" json:"provider,omitempty"`
-	Subject       string    `bson:"-" json:"subject,omitempty"`
-	CreatedAt     time.Time `bson:"created_at" json:"created_at"`
-	UpdatedAt     time.Time `bson:"updated_at" json:"updated_at"`
+	ID            string      `bson:"-" json:"id"`
+	Email         string      `bson:"email,omitempty" json:"email,omitempty"`
+	Username      string      `bson:"username,omitempty" json:"username,omitempty"`
+	PasswordHash  string      `bson:"password_hash,omitempty" json:"-"`
+	BirthDate     string      `bson:"birth_date,omitempty" json:"birth_date,omitempty"`
+	Name          string      `bson:"name,omitempty" json:"name,omitempty"`
+	GivenName     string      `bson:"given_name,omitempty" json:"given_name,omitempty"`
+	FamilyName    string      `bson:"family_name,omitempty" json:"family_name,omitempty"`
+	Picture       string      `bson:"picture,omitempty" json:"picture,omitempty"`
+	Locale        string      `bson:"locale,omitempty" json:"locale,omitempty"`
+	EmailVerified bool        `bson:"email_verified,omitempty" json:"email_verified,omitempty"`
+	PrivateEmail  bool        `bson:"private_email,omitempty" json:"private_email,omitempty"`
+	GoogleSubject string      `bson:"google_subject,omitempty" json:"-"`
+	AppleSubject  string      `bson:"apple_subject,omitempty" json:"-"`
+	Permissions   Permissions `bson:"permissions,omitempty" json:"permissions,omitempty"`
+	Provider      string      `bson:"-" json:"provider,omitempty"`
+	Subject       string      `bson:"-" json:"subject,omitempty"`
+	CreatedAt     time.Time   `bson:"created_at" json:"created_at"`
+	UpdatedAt     time.Time   `bson:"updated_at" json:"updated_at"`
 }
 
 // ProfilePatch is the profile fields to change.

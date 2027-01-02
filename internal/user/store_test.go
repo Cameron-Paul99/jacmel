@@ -156,6 +156,62 @@ func TestUpdateProfileKeepsProviderFields(t *testing.T) {
 	}
 }
 
+func TestMongoStoreRequestsPermissions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	client, err := database.Connect(ctx, "mongodb://127.0.0.1:27017/jacmel_user_permission_test")
+	if err != nil {
+		t.Skipf("local MongoDB is not reachable: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = client.Database().Drop(context.Background())
+		_ = client.Close(context.Background())
+	})
+
+	store := NewStore(client.Database())
+	if err := store.EnsureIndexes(ctx); err != nil {
+		t.Fatalf("EnsureIndexes: %v", err)
+	}
+
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	account, err := New(Signup{
+		Email:     "ada@example.com",
+		Username:  "ada_lovelace",
+		Password:  "correct-horse",
+		BirthDate: "1815-12-10",
+	}, now)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	created, err := store.Create(ctx, account)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	camera, err := store.RequestPermission(ctx, created.ID, PermissionCamera, now)
+	if err != nil {
+		t.Fatalf("camera permission: %v", err)
+	}
+	audio, err := store.RequestPermission(ctx, created.ID, PermissionAudio, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("audio permission: %v", err)
+	}
+	if camera.Permissions.Camera.Status != PermissionRequested {
+		t.Fatalf("camera permission = %+v", camera.Permissions)
+	}
+	if audio.Permissions.Camera.Status != PermissionRequested || audio.Permissions.Audio.Status != PermissionRequested {
+		t.Fatalf("saved permissions = %+v", audio.Permissions)
+	}
+	if audio.Permissions.Notifications.Status != "" || audio.Username != "ada_lovelace" {
+		t.Fatalf("permission request changed other fields: %+v", audio)
+	}
+
+	if _, err := store.RequestPermission(ctx, "missing", PermissionNotifications, now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing user error = %v, want not found", err)
+	}
+}
+
 func TestMongoStoreSavesProviderProfiles(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
