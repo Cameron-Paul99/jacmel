@@ -16,6 +16,7 @@ import (
 	"github.com/Cameron-Paul99/jacmel/internal/config"
 	"github.com/Cameron-Paul99/jacmel/internal/database"
 	"github.com/Cameron-Paul99/jacmel/internal/httpserver"
+	"github.com/Cameron-Paul99/jacmel/internal/story"
 	"github.com/Cameron-Paul99/jacmel/internal/user"
 )
 
@@ -55,9 +56,13 @@ func run(logger *slog.Logger) error {
 	logger.Info("connected to mongodb", "database", db.Name())
 
 	users := user.NewStore(db.Database())
+	stories := story.NewStore(db.Database())
 	indexCtx, cancelIndexes := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelIndexes()
 	if err := users.EnsureIndexes(indexCtx); err != nil {
+		return err
+	}
+	if err := stories.EnsureIndexes(indexCtx); err != nil {
 		return err
 	}
 
@@ -65,7 +70,7 @@ func run(logger *slog.Logger) error {
 
 	server := &http.Server{
 		Addr:              cfg.Addr(),
-		Handler:           httpserver.New(logger, login, cfg.CORSOrigins, db, users),
+		Handler:           httpserver.New(logger, login, cfg.CORSOrigins, db, users, stories, story.FFprobe{}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

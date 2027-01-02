@@ -74,7 +74,7 @@ func TestAskPermissionRejectsMissingUserAndBody(t *testing.T) {
 	missingID := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/permissions/camera", bytes.NewReader([]byte(`{}`)))
 	req.Header.Set("Content-Type", "application/json")
-	New(nil, nil, nil, nil, store).ServeHTTP(missingID, req)
+	New(nil, nil, nil, nil, store, nil, nil).ServeHTTP(missingID, req)
 	if missingID.Code != http.StatusBadRequest {
 		t.Fatalf("missing id status = %d, want %d", missingID.Code, http.StatusBadRequest)
 	}
@@ -88,7 +88,7 @@ func TestAskPermissionRejectsMissingUserAndBody(t *testing.T) {
 	unavailable := httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodPost, "/permissions/notifications", bytes.NewReader([]byte(`{"id":"1"}`)))
 	req.Header.Set("Content-Type", "application/json")
-	New(nil, nil, nil, nil, nil).ServeHTTP(unavailable, req)
+	New(nil, nil, nil, nil, nil, nil, nil).ServeHTTP(unavailable, req)
 	if unavailable.Code != http.StatusServiceUnavailable {
 		t.Fatalf("unavailable status = %d, want %d", unavailable.Code, http.StatusServiceUnavailable)
 	}
@@ -100,7 +100,7 @@ func TestAskPermissionRejectsLargeBody(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil, nil, &user.MemoryStore{}).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, &user.MemoryStore{}, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status = %d, want %d, body = %s", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
@@ -112,7 +112,7 @@ func postPermission(t *testing.T, store *user.MemoryStore, path string, body []b
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	New(nil, nil, nil, nil, store).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, store, nil, nil).ServeHTTP(rec, req)
 	if rec.Code != want {
 		t.Fatalf("%s status = %d, want %d, body = %s", path, rec.Code, want, rec.Body.String())
 	}

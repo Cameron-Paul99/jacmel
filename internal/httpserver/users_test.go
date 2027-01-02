@@ -18,7 +18,7 @@ func TestCreateUser(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil, nil, store).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, store, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
@@ -49,7 +49,7 @@ func TestCreateUserRejectsDuplicate(t *testing.T) {
 	first := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	New(nil, nil, nil, nil, store).ServeHTTP(first, req)
+	New(nil, nil, nil, nil, store, nil, nil).ServeHTTP(first, req)
 	if first.Code != http.StatusCreated {
 		t.Fatalf("first status = %d", first.Code)
 	}
@@ -57,7 +57,7 @@ func TestCreateUserRejectsDuplicate(t *testing.T) {
 	second := httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodPost, "/users", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	New(nil, nil, nil, nil, store).ServeHTTP(second, req)
+	New(nil, nil, nil, nil, store, nil, nil).ServeHTTP(second, req)
 	if second.Code != http.StatusConflict {
 		t.Fatalf("second status = %d, want %d", second.Code, http.StatusConflict)
 	}
@@ -69,7 +69,7 @@ func TestCreateUserRejectsLongPassword(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil, nil, &user.MemoryStore{}).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, &user.MemoryStore{}, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want %d, body = %s", rec.Code, http.StatusBadRequest, rec.Body.String())
@@ -88,7 +88,7 @@ func TestCreateUserRejectsLargeBody(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil, nil, &user.MemoryStore{}).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, &user.MemoryStore{}, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status = %d, want %d, body = %s", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
@@ -100,7 +100,7 @@ func TestCreateUserRejectsInvalidBody(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	New(nil, nil, nil, nil, &user.MemoryStore{}).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, &user.MemoryStore{}, nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)

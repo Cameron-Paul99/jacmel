@@ -83,7 +83,7 @@ func TestGoogleCallbackStoresProfile(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/auth/google/callback?code=google-code&state="+url.QueryEscape(state), nil)
 	rec := httptest.NewRecorder()
-	New(nil, login, nil, nil, store).ServeHTTP(rec, req)
+	New(nil, login, nil, nil, store, nil, nil).ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}

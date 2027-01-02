@@ -16,7 +16,7 @@ func TestPasswordLogin(t *testing.T) {
 	created := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewReader(signup))
 	req.Header.Set("Content-Type", "application/json")
-	New(nil, nil, nil, nil, store).ServeHTTP(created, req)
+	New(nil, nil, nil, nil, store, nil, nil).ServeHTTP(created, req)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("signup status = %d, body = %s", created.Code, created.Body.String())
 	}
@@ -29,7 +29,7 @@ func TestPasswordLogin(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req = httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
-		New(nil, nil, nil, nil, store).ServeHTTP(rec, req)
+		New(nil, nil, nil, nil, store, nil, nil).ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("login %q status = %d, body = %s", login, rec.Code, rec.Body.String())
 		}
@@ -52,7 +52,7 @@ func TestPasswordLoginAcceptsEmailOrUsernameField(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewReader(signup))
 	req.Header.Set("Content-Type", "application/json")
 	created := httptest.NewRecorder()
-	New(nil, nil, nil, nil, store).ServeHTTP(created, req)
+	New(nil, nil, nil, nil, store, nil, nil).ServeHTTP(created, req)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("signup status = %d", created.Code)
 	}
@@ -64,7 +64,7 @@ func TestPasswordLoginAcceptsEmailOrUsernameField(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req = httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
-		New(nil, nil, nil, nil, store).ServeHTTP(rec, req)
+		New(nil, nil, nil, nil, store, nil, nil).ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 		}
@@ -77,7 +77,7 @@ func TestPasswordLoginRejectsBadCredentials(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewReader(signup))
 	req.Header.Set("Content-Type", "application/json")
 	created := httptest.NewRecorder()
-	New(nil, nil, nil, nil, store).ServeHTTP(created, req)
+	New(nil, nil, nil, nil, store, nil, nil).ServeHTTP(created, req)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("signup status = %d", created.Code)
 	}
@@ -89,7 +89,7 @@ func TestPasswordLoginRejectsBadCredentials(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req = httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
-		New(nil, nil, nil, nil, store).ServeHTTP(rec, req)
+		New(nil, nil, nil, nil, store, nil, nil).ServeHTTP(rec, req)
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("status = %d, want %d, body = %s", rec.Code, http.StatusUnauthorized, rec.Body.String())
 		}
