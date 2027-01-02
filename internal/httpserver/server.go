@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Cameron-Paul99/jacmel/internal/auth"
+	"github.com/Cameron-Paul99/jacmel/internal/story"
 	"github.com/Cameron-Paul99/jacmel/internal/user"
 )
 
@@ -21,7 +22,7 @@ type Pinger interface {
 
 // New returns the Gin engine for the jacmel backend.
 // corsOrigins are extra browser origins allowed in addition to local loopback origins.
-func New(logger *slog.Logger, login *auth.Service, corsOrigins []string, db Pinger, users user.Accounts) *gin.Engine {
+func New(logger *slog.Logger, login *auth.Service, corsOrigins []string, db Pinger, users user.Accounts, stories story.Library, prober story.Prober) *gin.Engine {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -36,6 +37,7 @@ func New(logger *slog.Logger, login *auth.Service, corsOrigins []string, db Ping
 	r.GET("/", root)
 	registerAuthRoutes(r, login, users)
 	registerUserRoutes(r, users)
+	registerStoryRoutes(r, users, stories, prober)
 
 	return r
 }

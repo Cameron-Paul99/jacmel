@@ -68,7 +68,7 @@ func createTestUser(t *testing.T, store *user.MemoryStore, body string) user.Use
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewReader([]byte(body)))
 	req.Header.Set("Content-Type", "application/json")
-	New(nil, nil, nil, nil, store).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, store, nil, nil).ServeHTTP(rec, req)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("signup status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -84,7 +84,7 @@ func postJSON(t *testing.T, store *user.MemoryStore, path string, body []byte, w
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	New(nil, nil, nil, nil, store).ServeHTTP(rec, req)
+	New(nil, nil, nil, nil, store, nil, nil).ServeHTTP(rec, req)
 	if rec.Code != want {
 		t.Fatalf("%s status = %d, want %d, body = %s", path, rec.Code, want, rec.Body.String())
 	}
