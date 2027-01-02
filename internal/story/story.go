@@ -24,6 +24,7 @@ var (
 	ErrBusy             = errors.New("story was updated by another request")
 	ErrTooLong          = errors.New("story videos exceed 5 minutes")
 	ErrProbeUnavailable = errors.New("video probing is unavailable")
+	ErrInUse            = errors.New("video is used by a choice")
 )
 
 // Adventure groups stories that continue one another.
@@ -37,7 +38,7 @@ type Adventure struct {
 // Story is one branching set of videos and the decisions on them.
 type Story struct {
 	ID              string    `bson:"-" json:"id"`
-	CreatorID       string    `bson:"creator_id" json:"creator_id"`
+	CreatorID       string    `bson:"creator_id" json:"creator_id,omitempty"`
 	Title           string    `bson:"title" json:"title"`
 	Standalone      bool      `bson:"standalone" json:"standalone"`
 	AdventureID     string    `bson:"adventure_id,omitempty" json:"adventure_id,omitempty"`
@@ -206,4 +207,27 @@ func findVideo(videos []Video, id string) (Video, bool) {
 		}
 	}
 	return Video{}, false
+}
+
+func videoInUse(story Story, videoID string) bool {
+	for _, choice := range story.Choices {
+		if choice.VideoID == videoID {
+			return true
+		}
+		for _, option := range choice.Options {
+			if option.NextVideoID == videoID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func choicesFit(story Story) error {
+	for _, choice := range story.Choices {
+		if _, err := NormalizeChoice(choice, story.Videos); err != nil {
+			return err
+		}
+	}
+	return nil
 }

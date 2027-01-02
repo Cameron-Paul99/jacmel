@@ -21,6 +21,10 @@ type Library interface {
 	FindStory(ctx context.Context, id string) (Story, bool, error)
 	AddVideo(ctx context.Context, storyID string, video Video, file io.Reader, start bool, now time.Time) (Story, error)
 	AddChoice(ctx context.Context, storyID string, choice Choice, now time.Time) (Story, error)
+	OpenVideo(ctx context.Context, storyID, videoID string) (Video, io.ReadCloser, error)
+	ReplaceVideo(ctx context.Context, storyID, videoID string, video Video, file io.Reader, start bool, now time.Time) (Story, error)
+	DeleteVideo(ctx context.Context, storyID, videoID string, now time.Time) (Story, error)
+	UpdateChoice(ctx context.Context, storyID, choiceID string, choice Choice, now time.Time) (Story, error)
 }
 
 const updateAttempts = 8
@@ -210,6 +214,221 @@ func (s *Store) AddChoice(ctx context.Context, storyID string, choice Choice, no
 		}
 		expected := story.Version
 		story.Choices = append(story.Choices, normalized)
+		story.Version = expected + 1
+		story.UpdatedAt = now.UTC()
+		matched, err := s.replaceStory(ctx, story, expected)
+		if err != nil {
+			return Story{}, err
+		}
+		if matched {
+			return story, nil
+		}
+	}
+	return Story{}, ErrBusy
+}
+
+// OpenVideo returns the stored file for one clip in a story.
+func (s *Store) OpenVideo(ctx context.Context, storyID, videoID string) (Video, io.ReadCloser, error) {
+	story, found, err := s.FindStory(ctx, storyID)
+	if err != nil {
+		return Video{}, nil, err
+	}
+	if !found {
+		return Video{}, nil, ErrNotFound
+	}
+	video, ok := findVideo(story.Videos, strings.TrimSpace(videoID))
+	if !ok {
+		return Video{}, nil, ErrNotFound
+	}
+	fileID, err := bson.ObjectIDFromHex(video.FileID)
+	if err != nil {
+		return Video{}, nil, ErrNotFound
+	}
+	stream, err := s.files.OpenDownloadStream(ctx, fileID)
+	if errors.Is(err, mongo.ErrFileNotFound) {
+		return Video{}, nil, ErrNotFound
+	}
+	if err != nil {
+		return Video{}, nil, fmt.Errorf("open video: %w", err)
+	}
+	return video, stream, nil
+}
+
+// ReplaceVideo swaps the file for an existing clip and keeps the clip id.
+func (s *Store) ReplaceVideo(ctx context.Context, storyID, videoID string, video Video, file io.Reader, start bool, now time.Time) (Story, error) {
+	if DurationExceeded(0, video.DurationMS) {
+		return Story{}, ErrTooLong
+	}
+	story, found, err := s.FindStory(ctx, storyID)
+	if err != nil {
+		return Story{}, err
+	}
+	if !found {
+		return Story{}, ErrNotFound
+	}
+	if _, ok := findVideo(story.Videos, strings.TrimSpace(videoID)); !ok {
+		return Story{}, ErrNotFound
+	}
+
+	stream, err := s.files.OpenUploadStream(ctx, video.Filename)
+	if err != nil {
+		return Story{}, fmt.Errorf("store video: %w", err)
+	}
+	if _, err := io.Copy(stream, file); err != nil {
+		s.discardUpload(ctx, stream)
+		return Story{}, fmt.Errorf("store video: %w", err)
+	}
+	if err := stream.Close(); err != nil {
+		s.discardUpload(ctx, stream)
+		return Story{}, fmt.Errorf("store video: %w", err)
+	}
+	if id, ok := stream.FileID.(bson.ObjectID); ok {
+		video.FileID = id.Hex()
+	}
+	video.ID = strings.TrimSpace(videoID)
+
+	updated, previousFile, err := s.swapVideo(ctx, storyID, video, start, now)
+	if err != nil {
+		s.deleteFile(ctx, video.FileID)
+		return Story{}, err
+	}
+	if previousFile != "" && previousFile != video.FileID {
+		s.deleteFile(ctx, previousFile)
+	}
+	return updated, nil
+}
+
+func (s *Store) swapVideo(ctx context.Context, storyID string, video Video, start bool, now time.Time) (Story, string, error) {
+	for attempt := 0; attempt < updateAttempts; attempt++ {
+		story, found, err := s.FindStory(ctx, storyID)
+		if err != nil {
+			return Story{}, "", err
+		}
+		if !found {
+			return Story{}, "", ErrNotFound
+		}
+		index := -1
+		for i, existing := range story.Videos {
+			if existing.ID == video.ID {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			return Story{}, "", ErrNotFound
+		}
+		previous := story.Videos[index]
+		remaining := story.DurationMS - previous.DurationMS
+		if remaining < 0 {
+			remaining = 0
+		}
+		if DurationExceeded(remaining, video.DurationMS) {
+			return Story{}, "", ErrTooLong
+		}
+		expected := story.Version
+		story.Videos[index] = video
+		story.DurationMS = remaining + video.DurationMS
+		if start {
+			story.StartVideoID = video.ID
+		}
+		if err := choicesFit(story); err != nil {
+			return Story{}, "", err
+		}
+		story.Version = expected + 1
+		story.UpdatedAt = now.UTC()
+		matched, err := s.replaceStory(ctx, story, expected)
+		if err != nil {
+			return Story{}, "", err
+		}
+		if matched {
+			return story, previous.FileID, nil
+		}
+	}
+	return Story{}, "", ErrBusy
+}
+
+// DeleteVideo removes a clip that no choice uses.
+func (s *Store) DeleteVideo(ctx context.Context, storyID, videoID string, now time.Time) (Story, error) {
+	videoID = strings.TrimSpace(videoID)
+	for attempt := 0; attempt < updateAttempts; attempt++ {
+		story, found, err := s.FindStory(ctx, storyID)
+		if err != nil {
+			return Story{}, err
+		}
+		if !found {
+			return Story{}, ErrNotFound
+		}
+		index := -1
+		for i, video := range story.Videos {
+			if video.ID == videoID {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			return Story{}, ErrNotFound
+		}
+		if videoInUse(story, videoID) {
+			return Story{}, ErrInUse
+		}
+		removed := story.Videos[index]
+		expected := story.Version
+		story.Videos = append(story.Videos[:index], story.Videos[index+1:]...)
+		story.DurationMS -= removed.DurationMS
+		if story.DurationMS < 0 {
+			story.DurationMS = 0
+		}
+		if story.StartVideoID == videoID {
+			story.StartVideoID = ""
+			if len(story.Videos) > 0 {
+				story.StartVideoID = story.Videos[0].ID
+			}
+		}
+		story.Version = expected + 1
+		story.UpdatedAt = now.UTC()
+		matched, err := s.replaceStory(ctx, story, expected)
+		if err != nil {
+			return Story{}, err
+		}
+		if matched {
+			s.deleteFile(ctx, removed.FileID)
+			return story, nil
+		}
+	}
+	return Story{}, ErrBusy
+}
+
+// UpdateChoice replaces a saved decision and keeps its id.
+func (s *Store) UpdateChoice(ctx context.Context, storyID, choiceID string, choice Choice, now time.Time) (Story, error) {
+	choiceID = strings.TrimSpace(choiceID)
+	for attempt := 0; attempt < updateAttempts; attempt++ {
+		story, found, err := s.FindStory(ctx, storyID)
+		if err != nil {
+			return Story{}, err
+		}
+		if !found {
+			return Story{}, ErrNotFound
+		}
+		index := -1
+		for i, existing := range story.Choices {
+			if existing.ID == choiceID {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			return Story{}, ErrNotFound
+		}
+		normalized, err := NormalizeChoice(choice, story.Videos)
+		if err != nil {
+			return Story{}, err
+		}
+		normalized.ID = choiceID
+		for i := range normalized.Options {
+			normalized.Options[i].ID = bson.NewObjectID().Hex()
+		}
+		expected := story.Version
+		story.Choices[index] = normalized
 		story.Version = expected + 1
 		story.UpdatedAt = now.UTC()
 		matched, err := s.replaceStory(ctx, story, expected)

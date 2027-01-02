@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -139,6 +140,79 @@ func TestMongoStoryUpload(t *testing.T) {
 	}
 	if len(saved.Videos) != 3 || saved.DurationMS != 3000 {
 		t.Fatalf("after concurrent uploads = %+v", saved)
+	}
+
+	video, body, err := store.OpenVideo(ctx, tale.ID, saved.Videos[0].ID)
+	if err != nil {
+		t.Fatalf("open video: %v", err)
+	}
+	got, err := io.ReadAll(body)
+	_ = body.Close()
+	if err != nil || string(got) != "video-bytes" || video.ID != saved.Videos[0].ID {
+		t.Fatalf("opened video = %q %v id=%s", got, err, video.ID)
+	}
+
+	withChoice, err := store.AddChoice(ctx, tale.ID, Choice{
+		VideoID: saved.Videos[0].ID,
+		AtMS:    400,
+		Kind:    "choice",
+		Options: []Option{
+			{Label: "Left", NextVideoID: saved.Videos[1].ID},
+			{Label: "Right", NextVideoID: saved.Videos[2].ID},
+		},
+	}, time.Now())
+	if err != nil {
+		t.Fatalf("choice: %v", err)
+	}
+	edited, err := store.UpdateChoice(ctx, tale.ID, withChoice.Choices[0].ID, Choice{
+		VideoID:  saved.Videos[0].ID,
+		AtMS:     200,
+		Kind:     "quick_time",
+		WindowMS: 300,
+		Options: []Option{
+			{Label: "Jump", NextVideoID: saved.Videos[1].ID},
+			{Label: "Miss", NextVideoID: saved.Videos[2].ID, Miss: true},
+		},
+	}, time.Now())
+	if err != nil {
+		t.Fatalf("update choice: %v", err)
+	}
+	if edited.Choices[0].Kind != "quick_time" || edited.Choices[0].ID != withChoice.Choices[0].ID {
+		t.Fatalf("edited choice = %+v", edited.Choices[0])
+	}
+	if _, err := store.DeleteVideo(ctx, tale.ID, saved.Videos[1].ID, time.Now()); !errors.Is(err, ErrInUse) {
+		t.Fatalf("delete used video error = %v", err)
+	}
+	replaced, err := store.ReplaceVideo(ctx, tale.ID, saved.Videos[0].ID, Video{Filename: "next.mp4", ContentType: "video/mp4", DurationMS: 1500}, bytes.NewReader([]byte("replacement-bytes")), false, time.Now())
+	if err != nil {
+		t.Fatalf("replace video: %v", err)
+	}
+	if replaced.DurationMS != 3500 {
+		t.Fatalf("replaced duration = %d", replaced.DurationMS)
+	}
+	_, body, err = store.OpenVideo(ctx, tale.ID, saved.Videos[0].ID)
+	if err != nil {
+		t.Fatalf("open replaced video: %v", err)
+	}
+	got, err = io.ReadAll(body)
+	_ = body.Close()
+	if err != nil || string(got) != "replacement-bytes" {
+		t.Fatalf("replaced bytes = %q %v", got, err)
+	}
+	extra, err := store.AddVideo(ctx, tale.ID, Video{Filename: "extra.mp4", ContentType: "video/mp4", DurationMS: 500}, bytes.NewReader([]byte("extra")), false, time.Now())
+	if err != nil {
+		t.Fatalf("extra video: %v", err)
+	}
+	removedID := extra.Videos[len(extra.Videos)-1].ID
+	deleted, err := store.DeleteVideo(ctx, tale.ID, removedID, time.Now())
+	if err != nil {
+		t.Fatalf("delete video: %v", err)
+	}
+	if len(deleted.Videos) != 3 || deleted.DurationMS != 3500 {
+		t.Fatalf("after delete = %+v", deleted)
+	}
+	if _, _, err := store.OpenVideo(ctx, tale.ID, removedID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("open deleted video error = %v", err)
 	}
 
 	continued, err := store.CreateStory(ctx, Story{
